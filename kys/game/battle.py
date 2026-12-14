@@ -216,6 +216,8 @@ class BattleScene(Scene):
         self.winner = ""
         self.paused = False
         self.frame_timer = 0.0
+        self._dbg_hit = False
+        self._dbg_fade = None
         for u in self.units:
             u.progress = 0.0
             u.removed = False
@@ -375,6 +377,27 @@ class BattleScene(Scene):
         frame = min(max(0, act["t"]), act["frames"] - 1)
         return act["base"] + act["frames"] * u.facing + frame
 
+    def _debug_capture(self):
+        directory = os.environ.get("KYS_BATTLE_SHOT_DIR")
+        if not directory:
+            return
+        world = Engine.get_instance().tex_map.get(self.world_name)
+        if world is None:
+            return
+        act = self.action
+        if act is not None and act["t"] == act["hit"] + 4 and not getattr(self, "_dbg_hit", False):
+            self._dbg_hit = True
+            pygame.image.save(world.surf, os.path.join(directory, "b_hit.png"))
+            if os.environ.get("KYS_BATTLE_TRACE"):
+                import sys
+
+                sys.stderr.write(
+                    f"TRACE hit style={act['style']} frames={act['frames']} eft={act['eft']} "
+                    f"eft_frames={act['eft_frames']} t={act['t']}\n")
+        if self.fading and self.fade_alpha in (205, 105, 5) and getattr(self, "_dbg_fade", None) != self.fade_alpha:
+            self._dbg_fade = self.fade_alpha
+            pygame.image.save(world.surf, os.path.join(directory, f"b_fade_{self.fade_alpha}.png"))
+
     def draw(self):
         eng = Engine.get_instance()
         now = eng.get_ticks()
@@ -412,6 +435,7 @@ class BattleScene(Scene):
             tm.render_texture(f"eft/eft{act['eft']:03d}", frame,
                               int(act["target"].pos[0]), int(act["target"].pos[1]))
         self.end_world()
+        self._debug_capture()
 
         font = Font.get_instance()
         mode_name = "经典回合制" if self.mode == 0 else "半即时（进度条）"
