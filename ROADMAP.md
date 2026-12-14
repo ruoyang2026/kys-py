@@ -151,6 +151,53 @@ kys-py/
 
 ---
 
+### 2.5 统一战斗引擎方案（正式战斗 + 快速验收）
+
+**目标**：一套战斗引擎，两个入口——正式战斗接入游戏剧情/存档/奖励；`--battle` 只是同一引擎的“快速验收壳”，不再维护第二套演示逻辑。
+
+**分层**
+
+| 层 | 内容 | 约束 |
+|---|---|---|
+| L0 数据 | `warfld` 战场、`war.sta`、`fight/fightXXX` + `fightframe.txt`、`eft/eftXXX`、role/magic/item | 全部读真实资源 |
+| L1 规则（纯逻辑） | `BattleState`、回合/ATB、移动范围与 A*、武功范围/伤害/状态、AI、胜负/经验 | 不碰渲染；RNG 可注入种子；可 headless 单测 |
+| L2 时间线（阻塞动画链） | `ActionPlan → Timeline`：动作 style 帧、命中帧才结算、特效从动作中点开始、死亡 `dead_alpha 255→0` 淡出后才移除 | 下一行动必须等当前 action 播完；对齐原版 `drawAndPresent` |
+| L3 视图 | 真实战场/角色帧/`eft` 特效/飘字/横幅/两侧头像血蓝条/战斗菜单/光标 | 只读 State 与 Timeline |
+| L4 外壳 | `game`：剧情/Event 触发、选人、经验/掉落、写档；`demo`：`--battle` 随机队伍、自动/手动、速度、seed、调试 | 两个外壳共用 Scene/View/Timeline |
+
+**模块与文件**
+
+```
+kys/game/battle/
+  data.py      # 战场层、fightframe、eft 帧数、战斗配置
+  state.py     # Unit / BattleState / 可注入 RNG
+  rules.py     # 回合与 ATB、移动/范围、伤害/状态、AI、结算
+  timeline.py  # ActionPlan 逐帧播放（动作/特效/命中/死亡淡出）
+  view.py      # 地图/角色/特效/飘字/HUD/菜单绘制
+  scene.py     # 正式战斗场景（菜单、光标、选目标）
+  demo.py      # --battle 快速验收壳（随机或指定队伍、自动/手动、速度）
+  modes/       # classic.py, semi.py, expedition33.py（后续 rts 等）
+```
+
+**验收入口**：`python main.py <game> --battle [--battle-mode 0|1] [--battle-map N] [--battle-seed S] [--battle-speed 1|2|4] [--battle-debug]`
+键位：`M` 模式、`1/2/3` 速度、`Space` 暂停、`R` 重开、`F` 单帧、`G` 跳过当前动画、`Esc` 退出。手动/自动是同一引擎的两种输入来源，demo 可切手动走正式菜单路径。
+
+**阶段**
+
+| 阶段 | 内容 | 工期 | 验收 |
+|---|---|---|---|
+| B0 | 时间线补齐：按 `fightframe` 5 段动作选 style、逐帧动作、特效从动作中点播、命中帧出伤害、死亡淡出再移除 | 1–2d | demo 能看到动作/特效/命中/死亡淡出 |
+| B1 | 规则层：地形碰撞、移动范围（`calSelectLayer`）、A*、武功范围/伤害/状态、AI、胜负 | 2–3d | headless 固定 seed 单测 + 伤害/移动对照 |
+| B2 | 战斗 UI：攻击/武功/物品/等待菜单、光标与目标选择、可手动操作 | 2–3d | demo 可手动打完一场 |
+| B3 | 正式接入：Event `battle` 指令、选人、经验/掉落、写档 | 2–3d | 剧情触发战斗并结算回地图 |
+| B4 | 半即时 ATB 进入正式战斗（`battle_mode=1`） | 1–2d | 同一战斗经典/半即时可切 |
+| B5 | 33 号叠加（格挡窗口、盾、反击、追加、`AttackTwice`） | 2–3d | 弹反/盾/反击在 demo 与正式均可验收 |
+| B6 | 可选：RTS（第二阶段）、Hades/Sekiro（实验/支线）、Paper（绘制层） | 另排 | — |
+
+**验收规约**：同一 `--battle-seed` 下 demo 与正式入口必须产生相同 `ActionPlan` 与结算；golden 截图 4 张（动作帧、特效帧、命中飘字、死亡淡出）；pytest 覆盖规则层；`--battle-debug` 显示当前 action/style/frame/effect_frame/pending events。
+
+---
+
 ## 3. 里程碑 M1：基本可玩（≥90%）
 
 **总验收**：按攻略通关；20 个 checkpoint 达标；战斗公式单测全绿；60 FPS；MOD 目录可直接运行。
