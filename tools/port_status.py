@@ -41,6 +41,15 @@ MAP = {
     "ParticleExample.h": ["framework/particles.py"],
     "TitleScene.cpp": ["game/title.py"],
     "TitleScene.h": ["game/title.py"],
+    "MainScene.cpp": ["game/mainmap.py"],
+    "MainScene.h": ["game/mainmap.py"],
+    "SubScene.cpp": ["game/subscene.py"],
+    "SubScene.h": ["game/subscene.py"],
+    "Save.cpp": ["game/save.py"],
+    "Save.h": ["game/save.py"],
+    "SaveSlot.h": ["game/save.py"],
+    "NewSave.cpp": ["game/save.py"],
+    "NewSave.h": ["game/save.py"],
 }
 
 
