@@ -55,7 +55,7 @@
 | MIDI 音乐 | pygame-ce 的 SDL_mixer 在 Windows 可直接加载 MIDI，已放开限制 | 已完成 |
 | 输入注入 | `tools/cpp_probe.py` 的 PostMessage/鼠标事件无法稳定送入 C++ 窗口（焦点/raw input），暂作手工对照 | 后续 |
 | 繁简转换 | `cc/TSCharacters.txt` 编码未核验，当前测试字符为恒等映射 | M1.3 |
-| 存档 | 只读 7 表 + 写回 base/bag + zip 重打包已通；全字段写回待做 | M1.4 |
+| 存档 | 只读 7 表 + 写回 base/bag/role + zip 重打包已通；item/magic/submap/shop 写回待做 | M1.4 |
 | 剧情 | Cifa 解释器尚未移植 | M1.5 |
 | 战斗 | 完全未开始 | M1.6 |
 | 自动化测试 | 目前只有截图对照，无 pytest | M1.1 起持续补 |
@@ -134,7 +134,7 @@ kys-py/
 
 ### M1.3 UI 套件完整（10–14 人日）
 
-进度（四批已完成）：七个面板 + 设置落盘 + `InputBox/ConfirmBox`；物品可丢弃并**写回存档**；存档面板支持 `Enter` 读取、`S` 写入（base + bag，zip 重打包，`sqlite3.serialize`）。待做：物品使用效果、商店买卖（金钱语义）。
+进度（五批已完成）：七个面板 + 设置落盘 + 输入/确认控件；物品可**使用**（回血/回内/上限/学武功，按真实 Item 列名映射）与丢弃，并写回存档；存档面板 `Enter` 读取、`S` 写入（base + bag + role）；写档支持 zip 重打包。待做：商店买卖（金钱语义）。
 
 | 任务 | 交付 |
 |---|---|

@@ -53,3 +53,24 @@ def test_save_write_roundtrip(tmp_path):
     assert again.base.MainMapX == 123
     assert again.base.MainMapY == 45
     assert tuple(again.bag[0]) == (77, 9)
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(GAME, "save", "0.zip")),
+                    reason="no save data")
+def test_save_write_roles(tmp_path):
+    import shutil
+    from kys.game.save import Save
+
+    game = tmp_path / "game"
+    (game / "save").mkdir(parents=True)
+    shutil.copy(os.path.join(GAME, "save", "0.zip"), game / "save" / "0.zip")
+    save = Save(str(game))
+    assert save.load(0)
+    rid = next(iter(save.role_by_id))
+    save.role_by_id[rid]["HP"] = 7
+    save.role_by_id[rid]["MaxHP"] = 99
+    assert save.write(2, roles=save.role_list)
+    again = Save(str(game))
+    assert again.load(2)
+    assert int(again.role_by_id[rid]["HP"]) == 7
+    assert int(again.role_by_id[rid]["MaxHP"]) == 99

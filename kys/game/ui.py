@@ -103,7 +103,15 @@ class ItemPanel(UIPanel):
         self.entries = []
         self.index = 0
         self.offset = 0
+        self.member = 0
+        self.members = [i for i, t in enumerate(save.base.Team) if int(t) >= 0]
         self._rebuild()
+
+    def _role(self):
+        if not self.members:
+            return None
+        idx = self.members[self.member % len(self.members)]
+        return self.save.role_by_id.get(int(self.save.base.Team[idx]))
 
     def _rebuild(self):
         self.entries = [(i, int(iid), int(cnt)) for i, (iid, cnt) in enumerate(self.save.bag)
@@ -112,6 +120,47 @@ class ItemPanel(UIPanel):
             self.index %= len(self.entries)
         else:
             self.index = 0
+
+    def _consume(self, bag_index: int, item_id: int, count: int):
+        self.save.bag[bag_index] = (-1, 0) if count <= 1 else (item_id, count - 1)
+        if self.slot >= 0:
+            self.save.write(self.slot, bag=self.save.bag, roles=self.save.role_list)
+        self._rebuild()
+
+    def _use(self) -> bool:
+        if not self.entries:
+            return False
+        bag_index, item_id, count = self.entries[self.index]
+        role = self._role()
+        if role is None:
+            return False
+        eff = self.save.item_effect(item_id)
+        changed = False
+        if eff["MaxHP"]:
+            role["MaxHP"] = int(role.get("MaxHP", 0)) + eff["MaxHP"]
+            changed = True
+        if eff["MaxMP"]:
+            role["MaxMP"] = int(role.get("MaxMP", 0)) + eff["MaxMP"]
+            changed = True
+        if eff["HP"]:
+            role["HP"] = int(role.get("HP", 0)) + eff["HP"]
+            changed = True
+        if eff["MP"]:
+            role["MP"] = int(role.get("MP", 0)) + eff["MP"]
+            changed = True
+        if changed:
+            role["HP"] = min(int(role.get("HP", 0)), int(role.get("MaxHP", 0)))
+            role["MP"] = min(int(role.get("MP", 0)), int(role.get("MaxMP", 0)))
+        if eff["Magic"] >= 0:
+            for i in range(10):
+                if int(role.get(f"MagicID{i}", -1) or -1) < 0:
+                    role[f"MagicID{i}"] = eff["Magic"]
+                    role[f"MagicLevel{i}"] = 1
+                    changed = True
+                    break
+        if changed:
+            self._consume(bag_index, item_id, count)
+        return changed
 
     def draw(self):
         self.draw_bg()
@@ -137,10 +186,13 @@ class ItemPanel(UIPanel):
             Font.get_instance().draw(self.save.item_name(item_id), 22, self.x + 100, y + 4)
             Font.get_instance().draw(f"x{count}", 22, self.x + 560, y + 4)
         item_id = self.entries[self.index][1]
+        role = self._role()
+        target = role.get("Name", "") if role else "无"
         Font.get_instance().draw(self.save.item_intro(item_id), 20,
                                  self.x + 30, self.y + self.h - 90, (220, 220, 200, 255))
-        Font.get_instance().draw(f"{self.index + 1}/{len(self.entries)}  ↑↓ 选择  Enter 丢弃", 20,
-                                 self.x + self.w - 360, self.y + self.h - 36, (180, 220, 255, 255))
+        Font.get_instance().draw(
+            f"{self.index + 1}/{len(self.entries)}  ↑↓ 选择  ←→ 目标({target})  Enter 使用  D 丢弃",
+            20, self.x + 30, self.y + self.h - 36, (180, 220, 255, 255))
 
     def handle_key(self, key: int) -> bool:
         if key == events.K_UP:
@@ -149,15 +201,15 @@ class ItemPanel(UIPanel):
         if key == events.K_DOWN:
             self.index = (self.index + 1) % max(1, len(self.entries))
             return True
-        if key in (events.K_RETURN, events.K_SPACE) and self.entries:
+        if key in (events.K_LEFT, events.K_RIGHT) and self.members:
+            self.member = (self.member + (1 if key == events.K_RIGHT else -1)) % len(self.members)
+            return True
+        if key in (events.K_RETURN, events.K_SPACE):
+            self._use()
+            return True
+        if key == ord("d") and self.entries:
             bag_index, item_id, count = self.entries[self.index]
-            if count <= 1:
-                self.save.bag[bag_index] = (-1, 0)
-            else:
-                self.save.bag[bag_index] = (item_id, count - 1)
-            if self.slot >= 0:
-                self.save.write(self.slot, bag=self.save.bag)
-            self._rebuild()
+            self._consume(bag_index, item_id, count)
             return True
         return False
 

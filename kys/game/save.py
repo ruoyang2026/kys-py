@@ -70,6 +70,7 @@ class Save:
         self.role_list: list[dict] = []
         self.role_by_id: dict[int, dict] = {}
         self.item_index: dict[int, tuple] = {}
+        self.item_rows: dict[int, dict] = {}
         self.magic_index: dict[int, str] = {}
         self.shop_list: list[dict] = []
 
@@ -135,6 +136,7 @@ class Save:
         self.role_list = [self._map_row(r, ROLE_FIELDS) for r in self.roles]
         self.role_by_id = {int(r["ID"]): r for r in self.role_list if "ID" in r}
         self.item_index = {}
+        self.item_rows = {}
         for r in self.items:
             vals = list(r.values())
             if len(vals) >= 2:
@@ -142,6 +144,7 @@ class Save:
                 texts = [v for v in vals[2:] if isinstance(v, str) and len(v) > 1]
                 intro = max(texts, key=len) if texts else ""
                 self.item_index[int(vals[0])] = (name, intro)
+                self.item_rows[int(vals[0])] = dict(r)
         self.magic_index = {}
         for r in self.magics:
             vals = list(r.values())
@@ -167,6 +170,17 @@ class Save:
 
     def magic_name(self, magic_id: int) -> str:
         return self.magic_index.get(magic_id, f"武功{magic_id}")
+
+    def item_effect(self, item_id: int) -> dict:
+        row = self.item_rows.get(item_id, {})
+        return {
+            "HP": int(row.get("加生命", 0) or 0),
+            "MaxHP": int(row.get("加生命最大值", 0) or 0),
+            "MP": int(row.get("加内力", 0) or 0),
+            "MaxMP": int(row.get("加内力最大值", 0) or 0),
+            "Magic": int(row.get("练出武功", -1) or -1),
+            "User": int(row.get("使用人", -1) or -1),
+        }
 
     def _load_submap_arrays(self):
         layers = self.zip_entries.get("s1.grp")
@@ -221,7 +235,7 @@ class Save:
             info[name] = values[i] if i < len(values) else 0
         return info
 
-    def write(self, slot: int, base: BaseInfo | None = None, bag=None) -> bool:
+    def write(self, slot: int, base: BaseInfo | None = None, bag=None, roles=None) -> bool:
         conn = self.conn
         if conn is None:
             return False
@@ -244,6 +258,17 @@ class Save:
                     for rid, entry in zip(rowids, bag):
                         conn.execute(f"update bag set {sets} where rowid=?",
                                      (int(entry[0]), int(entry[1]), rid))
+            if roles is not None:
+                cur = conn.execute("select * from role limit 1")
+                cols = [d[0] for d in cur.description]
+                rowids = [r[0] for r in conn.execute("select rowid from role order by rowid")]
+                if cols and rowids:
+                    for rid, role in zip(rowids, roles):
+                        values = [role.get(name, 0) for name in ROLE_FIELDS]
+                        known = cols[:len(values)]
+                        sets = ",".join(f'"{c}"=?' for c in known)
+                        conn.execute(f"update role set {sets} where rowid=?",
+                                     tuple(values) + (rid,))
             conn.commit()
             data = conn.serialize()
         except sqlite3.Error:
