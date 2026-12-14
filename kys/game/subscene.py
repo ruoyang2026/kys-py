@@ -203,7 +203,7 @@ class SubScene(Scene):
             Font.get_instance().draw(
                 f"SubMap {self.info.get('ID')} {self.info.get('Name')}  "
                 f"pos {self.man_x},{self.man_y}  FPS {self.fps:5.1f}",
-                18, 24, self.world_h - 30, (220, 220, 255, 255))
+                18, self.world_w - 520, self.world_h - 26, (220, 220, 255, 255))
 
     def deal_event(self, e):
         if e.type == events.EVENT_KEY_DOWN and e.key == events.K_ESCAPE:

@@ -26,3 +26,8 @@ def test_save_base_and_submaps():
     assert "ID" in info and "MainEntranceX1" in info
     ev = save.submap_event(0, 1)
     assert ev is None or len(ev) == 11
+    assert save.role_by_id
+    role = next(iter(save.role_by_id.values()))
+    assert isinstance(role.get("Name"), str)
+    assert isinstance(save.item_name(0), str)
+    assert isinstance(save.item_intro(0), str)

@@ -34,6 +34,7 @@ def main(argv=None) -> int:
     parser.add_argument("--pos", default="")
     parser.add_argument("--slot", type=int, default=-1)
     parser.add_argument("--submap", type=int, default=-1)
+    parser.add_argument("--ui", action="store_true")
     parser.add_argument("--shot", default="")
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--size", default="")
@@ -76,6 +77,10 @@ def main(argv=None) -> int:
     if args.pointer:
         px, py = (int(v) for v in args.pointer.split(","))
         pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=(px, py), rel=(0, 0), buttons=(0, 0, 0)))
+
+    if args.ui:
+        pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE,
+                                             mod=0, unicode="\x1b", scancode=0))
 
     if args.submap >= 0:
         from kys.game.save import Save

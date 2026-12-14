@@ -36,6 +36,22 @@ BASE_FIELDS = [
     "Team0", "Team1", "Team2", "Team3", "Team4", "Team5",
 ]
 
+ROLE_FIELDS = [
+    "ID", "HeadID", "IncLife", "UnUse", "Name", "Nick", "Sexual", "Level",
+    "Exp", "HP", "MaxHP", "Hurt", "Poison", "PhysicalPower", "ExpForMakeItem",
+    "Equip0", "Equip1",
+    "EquipMagic0", "EquipMagic1", "EquipMagic2", "EquipMagic3",
+    "EquipMagic2_0", "EquipMagic2_1", "EquipMagic2_2", "EquipMagic2_3",
+    "EquipItem", "MPType", "MP", "MaxMP", "Attack", "Speed", "Defence",
+    "Medicine", "UsePoison", "Detoxification", "AntiPoison",
+    "Fist", "Sword", "Knife", "Unusual", "HiddenWeapon",
+    "Knowledge", "Morality", "AttackWithPoison", "AttackTwice", "Fame", "IQ",
+    "PracticeItem", "ExpForItem",
+] + [f"MagicID{i}" for i in range(10)] + [f"MagicLevel{i}" for i in range(10)]
+
+ITEM_FIELDS = ["ID", "Name", "Introduction"]
+MAGIC_FIELDS = ["ID", "Name"]
+
 
 class Save:
     def __init__(self, game_dir: str):
@@ -51,6 +67,10 @@ class Save:
         self.submap_layers: list[list[array]] = []
         self.submap_events: list[array] = []
         self.zip_entries: dict[str, bytes] = {}
+        self.role_list: list[dict] = []
+        self.role_by_id: dict[int, dict] = {}
+        self.item_index: dict[int, tuple] = {}
+        self.magic_index: dict[int, str] = {}
 
     def slot_archive(self, number: int) -> str:
         return os.path.join(self.dir, f"{number}.zip")
@@ -101,8 +121,42 @@ class Save:
         self.magics = self._rows("magic")
         self.submaps = self._rows("submap")
         self.shops = self._rows("shop")
+        self._build_indexes()
         self._load_submap_arrays()
         return True
+
+    @staticmethod
+    def _map_row(row: dict, fields: list[str]) -> dict:
+        values = list(row.values())
+        return {name: values[i] for i, name in enumerate(fields) if i < len(values)}
+
+    def _build_indexes(self):
+        self.role_list = [self._map_row(r, ROLE_FIELDS) for r in self.roles]
+        self.role_by_id = {int(r["ID"]): r for r in self.role_list if "ID" in r}
+        self.item_index = {}
+        for r in self.items:
+            vals = list(r.values())
+            if len(vals) >= 2:
+                name = str(vals[1])
+                texts = [v for v in vals[2:] if isinstance(v, str) and len(v) > 1]
+                intro = max(texts, key=len) if texts else ""
+                self.item_index[int(vals[0])] = (name, intro)
+        self.magic_index = {}
+        for r in self.magics:
+            vals = list(r.values())
+            if len(vals) >= 2:
+                self.magic_index[int(vals[0])] = str(vals[1])
+
+    def item_name(self, item_id: int) -> str:
+        entry = self.item_index.get(item_id)
+        return entry[0] if entry else f"物品{item_id}"
+
+    def item_intro(self, item_id: int) -> str:
+        entry = self.item_index.get(item_id)
+        return entry[1] if entry else ""
+
+    def magic_name(self, magic_id: int) -> str:
+        return self.magic_index.get(magic_id, f"武功{magic_id}")
 
     def _load_submap_arrays(self):
         layers = self.zip_entries.get("s1.grp")

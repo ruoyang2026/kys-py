@@ -361,12 +361,29 @@ class MainMapScene(Scene):
             Font.get_instance().draw(
                 f"FPS {self.fps:5.1f}  map {self.man_x},{self.man_y}  tile {tw}x{th}"
                 f"  walk {int(self.walk_progress * 100):3d}%  buildings {len(buildings)}",
-                18, 24, self.world_h - 30, (200, 255, 200, 255))
+                18, self.world_w - 520, self.world_h - 26, (200, 255, 200, 255))
+
+    def open_ui(self):
+        if self.save is None:
+            return
+        from .ui import UIOverlay
+
+        old_debug = self.debug
+        self.debug = False
+        overlay = UIOverlay(self.save)
+        result = overlay.run()
+        self.debug = old_debug
+        if result >= 0:
+            self.load_save(result)
+            self.path = []
+            self._entrance_cell = None
 
     def deal_event(self, e):
-        if e.type == events.EVENT_KEY_DOWN and e.key == events.K_ESCAPE:
+        if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F12:
             self.set_exit(True)
             Engine.get_instance().stop = True
+        if e.type == events.EVENT_KEY_DOWN and e.key == events.K_ESCAPE:
+            self.open_ui()
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F1:
             self.debug = not self.debug
         if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT:
