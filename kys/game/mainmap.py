@@ -103,7 +103,8 @@ class MainMapScene(Scene):
         w = game.get_int("game", "render_width", 1280)
         h = game.get_int("game", "render_height", 720)
         self.setup_world(max(1, w), max(1, h))
-        self.walk_duration = 66.0
+        mode = game.get_int("game", "smooth_walking", 2)
+        self.walk_duration = [0.0, 33.0, 66.0, 150.0][mode if 0 <= mode < 4 else 2]
         self.last_ticks = Engine.get_ticks()
         if self.slot >= 0:
             self.load_save(self.slot)
@@ -199,6 +200,11 @@ class MainMapScene(Scene):
         self.towards = towards
         if not self.can_walk(nx, ny):
             return False
+        if self.walk_duration <= 0:
+            self.man_x, self.man_y = nx, ny
+            self.step = self.step % 6 + 1
+            self._check_entrance()
+            return True
         self.walk_from = (self.man_x, self.man_y)
         self.walk_to = (nx, ny)
         self.walk_started = Engine.get_ticks()
@@ -232,20 +238,26 @@ class MainMapScene(Scene):
                 self.path = []
                 return
 
+    def handle_frame_start(self) -> bool:
+        if not self.walking or self.walk_duration <= 0:
+            return False
+        now = Engine.get_ticks()
+        self.walk_progress = min(1.0, (now - self.walk_started) / self.walk_duration)
+        if self.walk_progress < 1.0:
+            return False
+        self.man_x, self.man_y = self.walk_to
+        self.walking = False
+        self.walk_progress = 0.0
+        self.step = self.step % 6 + 1
+        self._check_entrance()
+        return True
+
     def update_frame(self):
         eng = Engine.get_instance()
         now = eng.get_ticks()
         dt = min(100.0, now - self.last_ticks)
         self.last_ticks = now
         self.fps = 1000.0 / dt if dt > 0 else 0.0
-        if self.walking:
-            self.walk_progress = min(1.0, (now - self.walk_started) / self.walk_duration)
-            if self.walk_progress >= 1.0:
-                self.man_x, self.man_y = self.walk_to
-                self.walking = False
-                self.walk_progress = 0.0
-                self.step = self.step % 6 + 1
-                self._check_entrance()
         if not self.walking:
             direction = self._held_dir()
             if direction:
@@ -274,6 +286,22 @@ class MainMapScene(Scene):
             else:
                 self.step = 0
 
+    def _draw_prebaked(self, eng, cx, cy, off_x, off_y):
+        tm = TextureManager.get_instance()
+        earth_size = self.tile_w * MAINMAP_COORD_COUNT * 2
+        px0 = (self.man_y - self.man_x) * self.tile_w + cx + off_x
+        py0 = (-self.man_x - self.man_y) * self.tile_h + cy + off_y
+        earth_x = px0 - earth_size // 2
+        earth_y = py0 - self.tile_h * 2 + 1
+        step = earth_size // 8
+        for i in range(8):
+            for j in range(8):
+                x = i * step + earth_x
+                y = j * step // 2 + earth_y
+                if x > self.world_w or y > self.world_h or x + step < 0 or y + step // 2 < 0:
+                    continue
+                tm.render_texture("mmap-earth", i + j * 8, x, y)
+
     def _tex(self, value: int):
         ent = self.tex_tab[value] if value < len(self.tex_tab) else None
         if ent is None:
@@ -300,6 +328,9 @@ class MainMapScene(Scene):
         vw = cx // tw // 2 + 6
         vs = cy // th + 4
         off_x, off_y = self._walk_offset()
+        has_earth = TextureManager.get_instance().get_texture_group_count("mmap-earth") > 0
+        if has_earth:
+            self._draw_prebaked(eng, cx, cy, off_x, off_y)
         target = eng.target if eng.target is not None else eng.window
         items = []
         append = items.append
@@ -323,16 +354,17 @@ class MainMapScene(Scene):
                 if px < -tw * 3 or py < -th * 6 or px > self.world_w + tw * 2 or py > self.world_h + th * 6:
                     continue
                 idx = ix + iy * coord
-                v = earth[idx]
-                if v > 0:
-                    ent = tex(v)
-                    if ent and ent[0] is not None:
-                        append((ent[0], (px - ent[1], py - ent[2])))
-                v = surface[idx]
-                if v > 0:
-                    ent = tex(v)
-                    if ent and ent[0] is not None:
-                        append((ent[0], (px - ent[1], py - ent[2])))
+                if not has_earth:
+                    v = earth[idx]
+                    if v > 0:
+                        ent = tex(v)
+                        if ent and ent[0] is not None:
+                            append((ent[0], (px - ent[1], py - ent[2])))
+                    v = surface[idx]
+                    if v > 0:
+                        ent = tex(v)
+                        if ent and ent[0] is not None:
+                            append((ent[0], (px - ent[1], py - ent[2])))
                 v = building[idx]
                 if v > 0:
                     ent = tex(v)
@@ -366,6 +398,11 @@ class MainMapScene(Scene):
     def open_ui(self):
         if self.save is None:
             return
+        if self.walking:
+            self.man_x, self.man_y = self.walk_from
+            self.walking = False
+            self.walk_progress = 0.0
+            self.step = 0
         from .ui import UIOverlay
 
         old_debug = self.debug
@@ -407,8 +444,9 @@ class MainMapScene(Scene):
             wy = uy * self.world_h / eng.ui_h
             cx = self.world_w // 2
             cy = self.world_h // 2
-            ax = (wx - cx) / self.tile_w
-            ay = (wy - cy) / self.tile_h
+            off_x, off_y = self._walk_offset()
+            ax = (wx - cx - off_x) / self.tile_w
+            ay = (wy - cy - off_y) / self.tile_h
             a = (ax + ay) / 2
             b = (ay - ax) / 2
             tx = int(round(self.man_x + a))

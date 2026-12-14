@@ -315,7 +315,10 @@ class RunNode:
     def deal_event_self_childs(self, check_event: bool):
         queue = events.GameEventQueue.instance()
         queue.pump()
+        if check_event and self.handle_frame_start():
+            return
         handled = False
+
         while True:
             e = queue.pop()
             if e is None:
@@ -346,6 +349,10 @@ class RunNode:
 
     def update_frame(self):
         pass
+
+    def handle_frame_start(self) -> bool:
+        return False
+
 
     def back_run(self):
         pass

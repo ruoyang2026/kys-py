@@ -3,7 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pygame
+
 from . import engine as engine_mod
+
 
 
 @dataclass
@@ -36,6 +39,16 @@ class TextureCommand:
     h: int
 
 
+@dataclass
+class RawCommand:
+    surface: pygame.Surface
+    x: int
+    y: int
+    w: int
+    h: int
+
+
+
 class UIRenderer:
     _inst: "UIRenderer | None" = None
 
@@ -62,6 +75,12 @@ class UIRenderer:
         if texture is None:
             return
         self.commands.append(TextureCommand(texture, x, y, info, w, h))
+
+    def draw_raw(self, surface, x: int, y: int, w: int, h: int):
+        if surface is None:
+            return
+        self.commands.append(RawCommand(surface, x, y, w, h))
+
 
     def execute(self):
         eng = engine_mod.Engine.get_instance()
@@ -99,6 +118,14 @@ class UIRenderer:
                     h = full_h if cmd.h < 0 else int(cmd.h * sy)
                     eng.fill_color(cmd.color, px + int(cmd.x * sx), py + int(cmd.y * sy),
                                    w, h, cmd.blend)
+                elif isinstance(cmd, RawCommand):
+                    w = max(1, int(cmd.w * sx))
+                    h = max(1, int(cmd.h * sy))
+                    surf = cmd.surface
+                    if surf.get_size() != (w, h):
+                        surf = pygame.transform.smoothscale(surf, (w, h))
+                    target = eng.target if eng.target is not None else eng.window
+                    target.blit(surf, (px + int(cmd.x * sx), py + int(cmd.y * sy)))
                 else:
                     tex = cmd.texture
                     tex.load()

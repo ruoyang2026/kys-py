@@ -96,3 +96,12 @@ def test_config_roundtrip(tmp_path):
     again = Config(str(path))
     assert again.get_int("game", "battle_mode", 0) == 3
     assert again.get_int("music", "volume", 0) == 20
+
+
+def test_rules_defaults():
+    from kys.game.rules import Rules
+
+    rules = Rules.get()
+    assert rules.max_values["Level"] == 30
+    assert rules.money_item_id == 174
+    assert rules.compass_item_id == 182

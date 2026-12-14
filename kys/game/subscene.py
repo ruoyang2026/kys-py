@@ -49,6 +49,8 @@ class SubScene(Scene):
         self.tile_h = TILE_H_0 * self.tile_scale
         w = game.get_int("game", "render_width", 1280)
         h = game.get_int("game", "render_height", 720)
+        mode = game.get_int("game", "smooth_walking", 2)
+        self.walk_duration = [0.0, 33.0, 66.0, 150.0][mode if 0 <= mode < 4 else 2]
         self.setup_world(max(1, w), max(1, h))
         self.last_ticks = Engine.get_ticks()
 
@@ -84,6 +86,11 @@ class SubScene(Scene):
         self.towards = towards
         if not self.can_walk(nx, ny):
             return False
+        if self.walk_duration <= 0:
+            self.man_x, self.man_y = nx, ny
+            self.step = self.step % 6 + 1
+            self._check_exit()
+            return True
         self.walk_from = (self.man_x, self.man_y)
         self.walk_to = (nx, ny)
         self.walk_started = Engine.get_ticks()
@@ -100,21 +107,26 @@ class SubScene(Scene):
                 return True
         return False
 
+    def handle_frame_start(self) -> bool:
+        if not self.walking or self.walk_duration <= 0:
+            return False
+        now = Engine.get_ticks()
+        self.walk_progress = min(1.0, (now - self.walk_started) / self.walk_duration)
+        if self.walk_progress < 1.0:
+            return False
+        self.man_x, self.man_y = self.walk_to
+        self.walking = False
+        self.walk_progress = 0.0
+        self.step = self.step % 6 + 1
+        self._check_exit()
+        return True
+
     def update_frame(self):
         eng = Engine.get_instance()
         now = eng.get_ticks()
         dt = min(100.0, now - self.last_ticks)
         self.last_ticks = now
         self.fps = 1000.0 / dt if dt > 0 else 0.0
-        if self.walking:
-            self.walk_progress = min(1.0, (now - self.walk_started) / self.walk_duration)
-            if self.walk_progress >= 1.0:
-                self.man_x, self.man_y = self.walk_to
-                self.walking = False
-                self.walk_progress = 0.0
-                self.step = self.step % 6 + 1
-                if self._check_exit():
-                    return
         if self.walking:
             return
         keys = pygame.key.get_pressed()

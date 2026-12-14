@@ -281,6 +281,12 @@ class NinePatch:
         if surf is None:
             return
         eng = Engine.get_instance()
+        from ..core import uirenderer
+
+        if eng.get_render_target() is eng.get_main_texture() \
+                and not uirenderer.UIRenderer.get_instance().is_executing():
+            uirenderer.UIRenderer.get_instance().draw_raw(surf, rx, ry, rw, rh)
+            return
         target = eng.target if eng.target is not None else eng.window
         target.blit(surf, (rx, ry))
 

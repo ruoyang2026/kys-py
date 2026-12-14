@@ -42,6 +42,12 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     game = GameUtil.init(args.game_dir)
+    from kys.game.rules import Rules
+
+    Rules.load(game)
+    from kys.game.save import Save
+
+    Save.MONEY_ITEM_ID = Rules.get().money_item_id
     theme_path = args.theme or os.path.join(ROOT, "assets", "default", "theme.json")
     theme = Theme(theme_path if os.path.exists(theme_path) else None, args.game_dir)
 

@@ -96,6 +96,12 @@ class Save:
             if not os.path.exists(db) or os.path.getsize(db) == 0:
                 return False
             conn = sqlite3.connect(db)
+            layers = os.path.join(self.dir, "allsin.grp" if number == 0 else f"s{number}.grp")
+            events = os.path.join(self.dir, "alldef.grp" if number == 0 else f"d{number}.grp")
+            if os.path.exists(layers):
+                self.zip_entries["s1.grp"] = open(layers, "rb").read()
+            if os.path.exists(events):
+                self.zip_entries["d1.grp"] = open(events, "rb").read()
         self.conn = conn
         return True
 

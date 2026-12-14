@@ -95,6 +95,21 @@ kys-py/
 - 新增交互前先确认不破坏键鼠路径；验收清单不包含其他路径。
 - 需要多端/手柄时，按 M3.4 单独立项，不在 M1/M2 消耗工期。
 
+### 2.2 文档对齐清单（非战斗，来自 doc/）
+
+| 文档 | 要点 | 当前状态 |
+|---|---|---|
+| DOS版资源转换和存档格式 | zip 内含 `1.db`+`s1/d1.grp`；松散存档 `N.db`+`allsin/alldef`（槽 0）或 `sN/dN`；优先 zip、可回退；BIG5/`Encode`；S/D 可存 BLOB；S/D 为 16 位 | zip + 松散回退已支持；BIG5/BLOB 待做；S/D 16 位正确 |
+| UI绘画顺序 | 文字必须在窗口像素空间绘制；命令队列方案；若用独立 UI 纹理必须输出像素尺寸 | 已对齐；九宫格/UI 图已改为走队列 |
+| 新增实验功能（非战斗） | `smooth_walking` 0/33/66/150；`handleFrameStart` 先提交到达再派发输入；菜单取消未完成步；鼠标反算用显示镜头；子场景 view/man 分离；昼夜与局部灯光 | 前四项已完成；view/man 分离、昼夜/灯光待做 |
+| 图片资源 | `index.txt` 优先；`n_0..n_9` 子帧；zip 优先；偏移扣除；一组一扩展名；`tile_scale`；`mmap-earth` 预烘焙；`fightframe.txt` | 大部分已实现；`mmap-earth` 已支持；`smap-earth/battle-earth/fightframe.txt` 待做 |
+| 架构简介 | RunNode 绘制栈/嵌套 run/事件顺序；`backRun` 常驻节点；`dealEvent2`；`drawAndPresent`；窗口变化扩展 UI；Role/Item 静态表 | RunNode 主体已对齐；常驻节点/脚本动画/UI 扩展待做；静态表已补 `rules.py` |
+| 依赖库 | Cifa、iconv、smallpot 视频、yaml-cpp、hanz2piny、OpenCC 词表、asio 联机 | Cifa/iconv/视频/YAML 待做；联机不做 |
+| MCP | `--mcp-stdio` 状态/输入/截图，日志走 stderr | 旧 exe 无 MCP；建议在 py 版实现，用于自动化回归 |
+
+**P0 状态**：`smooth_walking`、`handleFrameStart`、菜单取消步、松散存档回退、Role/Item 静态表——已完成。
+**P1 状态**：UI 纹理走队列、`mmap-earth`、鼠标反算显示镜头——已完成；`smap-earth/battle-earth`、昼夜/灯光、子场景 view/man 分离——待做。
+
 ---
 
 ## 3. 里程碑 M1：基本可玩（≥90%）
