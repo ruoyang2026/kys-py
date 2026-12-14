@@ -12,7 +12,7 @@ from ..core.textures import RenderInfo, TextureManager
 from ..framework.node import RunNode
 from ..framework.ui import NinePatch
 
-MENU_ITEMS = ["状态", "物品", "队伍", "存档", "返回"]
+MENU_ITEMS = ["状态", "物品", "队伍", "商店", "存档", "设置", "按键", "返回"]
 
 
 class UIPanel:
@@ -201,6 +201,95 @@ class SavePanel(UIPanel):
         return False
 
 
+class ShopPanel(UIPanel):
+    def __init__(self, save):
+        super().__init__(save, "商店")
+        self.shop = 0
+        self.index = 0
+
+    def draw(self):
+        self.draw_bg()
+        if not self.save.shop_list:
+            Font.get_instance().draw("没有商店数据", 24, self.x + 40, self.y + 90)
+            return
+        shop = self.save.shop_list[self.shop % len(self.save.shop_list)]
+        tm = TextureManager.get_instance()
+        row = 0
+        for i in range(5):
+            item_id = shop["items"][i]
+            if item_id < 0:
+                continue
+            y = self.y + 90 + row * 54
+            if row == self.index:
+                Engine.get_instance().fill_color((90, 70, 20, 170),
+                                                 self.x + 30, y - 6, self.w - 60, 50)
+            tm.render_texture("item", item_id, self.x + 40, y, RenderInfo(), 44, 44)
+            Font.get_instance().draw(self.save.item_name(item_id), 22, self.x + 110, y + 6)
+            Font.get_instance().draw(f"数量 {shop['total'][i]}", 22, self.x + 480, y + 6)
+            Font.get_instance().draw(f"价格 {shop['price'][i]}", 22, self.x + 660, y + 6)
+            row += 1
+        Font.get_instance().draw(f"商店 {self.shop + 1}/{len(self.save.shop_list)}  ←→ 切换",
+                                 20, self.x + self.w - 280, self.y + self.h - 36, (180, 220, 255, 255))
+
+    def handle_key(self, key: int) -> bool:
+        if key in (events.K_LEFT, events.K_RIGHT) and self.save.shop_list:
+            self.shop = (self.shop + (1 if key == events.K_RIGHT else -1)) % len(self.save.shop_list)
+            self.index = 0
+            return True
+        if key == events.K_UP:
+            self.index = (self.index - 1) % 5
+            return True
+        if key == events.K_DOWN:
+            self.index = (self.index + 1) % 5
+            return True
+        return False
+
+
+class ConfigPanel(UIPanel):
+    def __init__(self, save):
+        super().__init__(save, "设置")
+        from ..core.config import GameUtil
+
+        game = GameUtil.get_instance()
+        self.lines = [
+            f"战斗模式      {game.get_int('game', 'battle_mode', 0)}",
+            f"逻辑分辨率    {game.get_int('game', 'render_width', 1280)} x "
+            f"{game.get_int('game', 'render_height', 720)}",
+            f"贴图缩放      {game.get_int('game', 'tile_scale', 1)}",
+            f"简体中文      {'开' if game.get_int('game', 'simplified_chinese', 0) else '关'}",
+            f"音乐音量      {game.get_int('music', 'volume', 50)}",
+            f"音效音量      {game.get_int('music', 'volumewav', 50)}",
+        ]
+
+    def draw(self):
+        self.draw_bg()
+        for i, text in enumerate(self.lines):
+            Font.get_instance().draw(text, 24, self.x + 50, self.y + 100 + i * 46)
+        Font.get_instance().draw("设置项写入将在 M1.4 完成后开放", 20,
+                                 self.x + 50, self.y + self.h - 70, (220, 200, 160, 255))
+
+
+class KeyPanel(UIPanel):
+    def __init__(self, save):
+        super().__init__(save, "按键")
+        self.lines = [
+            "移动        ← ↑ → ↓  或  A W D S",
+            "确认 / 交互  Enter / Space / 鼠标左键",
+            "取消 / 菜单  Esc / 鼠标右键",
+            "系统菜单     Esc（主地图）",
+            "调试信息     F1",
+            "退出游戏     F12",
+            "鼠标        左键点击地图寻路",
+        ]
+
+    def draw(self):
+        self.draw_bg()
+        for i, text in enumerate(self.lines):
+            Font.get_instance().draw(text, 24, self.x + 50, self.y + 100 + i * 46)
+        Font.get_instance().draw("G1 只保证键盘 + 鼠标这一条路径", 20,
+                                 self.x + 50, self.y + self.h - 70, (180, 220, 255, 255))
+
+
 class UIOverlay(RunNode):
     def __init__(self, save):
         super().__init__()
@@ -208,7 +297,8 @@ class UIOverlay(RunNode):
         self.dark_ = 1
         self.menu_index = 0
         self.focus = 0
-        self.panels = [StatusPanel(save), ItemPanel(save), TeamPanel(save), SavePanel(save)]
+        self.panels = [StatusPanel(save), ItemPanel(save), TeamPanel(save),
+                       ShopPanel(save), SavePanel(save), ConfigPanel(save), KeyPanel(save)]
         self.menu_rects = []
         page = int(os.environ.get("KYS_UI_PAGE", "0") or 0)
         if 0 <= page < len(self.panels):

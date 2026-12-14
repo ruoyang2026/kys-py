@@ -71,6 +71,7 @@ class Save:
         self.role_by_id: dict[int, dict] = {}
         self.item_index: dict[int, tuple] = {}
         self.magic_index: dict[int, str] = {}
+        self.shop_list: list[dict] = []
 
     def slot_archive(self, number: int) -> str:
         return os.path.join(self.dir, f"{number}.zip")
@@ -146,6 +147,15 @@ class Save:
             vals = list(r.values())
             if len(vals) >= 2:
                 self.magic_index[int(vals[0])] = str(vals[1])
+        self.shop_list = []
+        for r in self.shops:
+            vals = list(r.values())
+            if len(vals) >= 15:
+                self.shop_list.append({
+                    "items": [int(vals[i]) for i in range(5)],
+                    "total": [int(vals[5 + i]) for i in range(5)],
+                    "price": [int(vals[10 + i]) for i in range(5)],
+                })
 
     def item_name(self, item_id: int) -> str:
         entry = self.item_index.get(item_id)
