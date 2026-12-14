@@ -248,25 +248,69 @@ class ShopPanel(UIPanel):
 class ConfigPanel(UIPanel):
     def __init__(self, save):
         super().__init__(save, "设置")
+        self.index = 0
+
+    def _rows(self):
         from ..core.config import GameUtil
 
-        game = GameUtil.get_instance()
-        self.lines = [
-            f"战斗模式      {game.get_int('game', 'battle_mode', 0)}",
-            f"逻辑分辨率    {game.get_int('game', 'render_width', 1280)} x "
-            f"{game.get_int('game', 'render_height', 720)}",
-            f"贴图缩放      {game.get_int('game', 'tile_scale', 1)}",
-            f"简体中文      {'开' if game.get_int('game', 'simplified_chinese', 0) else '关'}",
-            f"音乐音量      {game.get_int('music', 'volume', 50)}",
-            f"音效音量      {game.get_int('music', 'volumewav', 50)}",
+        g = GameUtil.get_instance()
+        return [
+            ("战斗模式", str(g.get_int("game", "battle_mode", 0))),
+            ("音乐音量", str(g.get_int("music", "volume", 50))),
+            ("音效音量", str(g.get_int("music", "volumewav", 50))),
+            ("简体中文", "开" if g.get_int("game", "simplified_chinese", 0) else "关"),
+            ("逻辑分辨率", f"{g.get_int('game', 'render_width', 1280)} x "
+                          f"{g.get_int('game', 'render_height', 720)}"),
+            ("贴图缩放", str(g.get_int("game", "tile_scale", 1))),
         ]
 
     def draw(self):
         self.draw_bg()
-        for i, text in enumerate(self.lines):
-            Font.get_instance().draw(text, 24, self.x + 50, self.y + 100 + i * 46)
-        Font.get_instance().draw("设置项写入将在 M1.4 完成后开放", 20,
-                                 self.x + 50, self.y + self.h - 70, (220, 200, 160, 255))
+        for i, (key, value) in enumerate(self._rows()):
+            y = self.y + 100 + i * 46
+            if i == self.index:
+                Engine.get_instance().fill_color((90, 70, 20, 170),
+                                                 self.x + 30, y - 6, self.w - 60, 44)
+            color = (255, 225, 150, 255) if i == self.index else (230, 230, 230, 255)
+            Font.get_instance().draw(f"{key}    {value}", 24, self.x + 50, y, color)
+        Font.get_instance().draw("↑↓ 选择   ←→ 修改（前 4 项可改）", 20,
+                                 self.x + 50, self.y + self.h - 50, (180, 220, 255, 255))
+
+    def handle_key(self, key: int) -> bool:
+        from ..core.audio import Audio
+        from ..core.config import GameUtil
+
+        rows = self._rows()
+        if key == events.K_UP:
+            self.index = (self.index - 1) % len(rows)
+            return True
+        if key == events.K_DOWN:
+            self.index = (self.index + 1) % len(rows)
+            return True
+        if key not in (events.K_LEFT, events.K_RIGHT):
+            return False
+        delta = 1 if key == events.K_RIGHT else -1
+        game = GameUtil.get_instance()
+        if self.index == 0:
+            value = (game.get_int("game", "battle_mode", 0) + delta) % 4
+            game.config.set("game", "battle_mode", value)
+        elif self.index == 1:
+            value = max(0, min(100, game.get_int("music", "volume", 50) + delta * 10))
+            game.config.set("music", "volume", value)
+            Audio.get_instance().set_volume(value)
+        elif self.index == 2:
+            value = max(0, min(100, game.get_int("music", "volumewav", 50) + delta * 10))
+            game.config.set("music", "volumewav", value)
+            Audio.get_instance().set_volume_wav(value)
+        elif self.index == 3:
+            value = 0 if game.get_int("game", "simplified_chinese", 0) else 1
+            game.config.set("game", "simplified_chinese", value)
+            Font.get_instance().set_simplified(value)
+            Font.get_instance().clear_buffer()
+        else:
+            return False
+        game.config.save()
+        return True
 
 
 class KeyPanel(UIPanel):

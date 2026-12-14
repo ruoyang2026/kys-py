@@ -41,6 +41,19 @@ class Config:
         except Exception:
             return default
 
+    def set(self, section: str, key: str, value):
+        if not self._cp.has_section(section):
+            self._cp.add_section(section)
+        self._cp.set(section, key, str(value))
+
+    def save(self):
+        try:
+            with open(self.path, "w", encoding="utf-8") as f:
+                self._cp.write(f)
+            return True
+        except Exception:
+            return False
+
 
 class GameUtil:
     _inst: "GameUtil | None" = None

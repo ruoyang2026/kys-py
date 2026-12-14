@@ -81,3 +81,18 @@ def test_particle_color_mix():
     ps.update(0.5)
     assert float(ps.colorR[0]) < 0.6
     assert float(ps.colorB[0]) > 0.4
+
+
+def test_config_roundtrip(tmp_path):
+    from kys.core.config import Config
+
+    path = tmp_path / "kysmod.ini"
+    path.write_text("[game]\nbattle_mode = 1\n", encoding="utf-8")
+    cfg = Config(str(path))
+    assert cfg.get_int("game", "battle_mode", 0) == 1
+    cfg.set("game", "battle_mode", 3)
+    cfg.set("music", "volume", 20)
+    assert cfg.save()
+    again = Config(str(path))
+    assert again.get_int("game", "battle_mode", 0) == 3
+    assert again.get_int("music", "volume", 0) == 20

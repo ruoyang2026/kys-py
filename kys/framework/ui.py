@@ -410,3 +410,87 @@ class Dialog(RunNode):
                 self.shown = 0.0
             else:
                 self.exit_with_result(0)
+
+
+class InputBox(RunNode):
+    def __init__(self, title: str = "请输入：", max_len: int = 12, initial: str = ""):
+        super().__init__()
+        self.title = title
+        self.max_len = max_len
+        self.text = initial
+        self.dark_ = 1
+        self.result = -1
+        self.set_size(560, 190)
+
+    def on_entrance(self):
+        import pygame
+
+        pygame.key.start_text_input()
+
+    def on_exit(self):
+        import pygame
+
+        pygame.key.stop_text_input()
+
+    def draw(self):
+        eng = Engine.get_instance()
+        w, h = eng.ui_w, eng.ui_h
+        self.set_position((w - self.w_) // 2, (h - self.h_) // 2)
+        nine = NinePatch(TextureManager.get_instance().image("ui/panel"), 20)
+        nine.draw((self.x_, self.y_, self.w_, self.h_))
+        Font.get_instance().draw(self.title, 26, self.x_ + 30, self.y_ + 30)
+        Font.get_instance().draw(self.text + "|", 28, self.x_ + 40, self.y_ + 90,
+                                 (255, 235, 170, 255))
+        Font.get_instance().draw("Enter 确认   Esc 取消", 20, self.x_ + 30,
+                                 self.y_ + self.h_ - 40, (180, 220, 255, 255))
+
+    def deal_event(self, e):
+        if e.type == events.EVENT_TEXT_INPUT:
+            if len(self.text) < self.max_len:
+                self.text += e.text
+        elif e.type == events.EVENT_KEY_DOWN:
+            if e.key == events.K_BACKSPACE:
+                self.text = self.text[:-1]
+            elif e.key in (events.K_RETURN, events.K_SPACE):
+                self.result = 0
+                self.exit_with_result(0)
+            elif e.key == events.K_ESCAPE:
+                self.result = -1
+                self.exit_with_result(-1)
+
+
+class ConfirmBox(RunNode):
+    def __init__(self, text: str, yes: str = "是", no: str = "否"):
+        super().__init__()
+        self.text = text
+        self.options = [yes, no]
+        self.index = 0
+        self.dark_ = 1
+        self.result = -1
+        self.set_size(520, 200)
+
+    def draw(self):
+        eng = Engine.get_instance()
+        w, h = eng.ui_w, eng.ui_h
+        self.set_position((w - self.w_) // 2, (h - self.h_) // 2)
+        nine = NinePatch(TextureManager.get_instance().image("ui/panel"), 20)
+        nine.draw((self.x_, self.y_, self.w_, self.h_))
+        Font.get_instance().draw(self.text, 26, self.x_ + 40, self.y_ + 40)
+        for i, option in enumerate(self.options):
+            x = self.x_ + 120 + i * 180
+            y = self.y_ + 120
+            if i == self.index:
+                Engine.get_instance().fill_color((90, 70, 20, 180), x - 10, y - 6, 130, 44)
+            Font.get_instance().draw(option, 26, x, y,
+                                     (255, 225, 150, 255) if i == self.index else (230, 230, 230, 255))
+
+    def deal_event(self, e):
+        if e.type == events.EVENT_KEY_DOWN:
+            if e.key in (events.K_LEFT, events.K_UP, events.K_RIGHT, events.K_DOWN):
+                self.index = 1 - self.index
+            elif e.key in (events.K_RETURN, events.K_SPACE):
+                self.result = self.index
+                self.exit_with_result(self.index)
+            elif e.key == events.K_ESCAPE:
+                self.result = 1
+                self.exit_with_result(1)
