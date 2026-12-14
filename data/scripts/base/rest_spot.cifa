@@ -1,0 +1,8 @@
+﻿say("", "這裡很安靜，適合歇腳。");
+int n = get_flag("rest_count");
+set_flag("rest_count", n + 1);
+if (n >= 2)
+{
+    say("", "你已經在這裡休息過幾次了。");
+}
+return 0;

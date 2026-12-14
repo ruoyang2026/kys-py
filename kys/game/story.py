@@ -56,15 +56,21 @@ class StoryManager:
     def _host(self, sub_scene=None):
         from .script_host import GameScriptHost
 
-        return GameScriptHost(self.save, self.main_scene, sub_scene)
+        return GameScriptHost(self.save, self.main_scene, sub_scene, self.flags)
 
     def run_script(self, script_id: str, sub_scene=None) -> bool:
-        path = os.path.join(DATA, "scripts", script_id + ".json")
-        if not os.path.exists(path):
-            return False
-        data = json.load(open(path, encoding="utf-8"))
-        ScriptVM(data, self._host(sub_scene), self.flags).run()
-        return True
+        base = os.path.join(DATA, "scripts", script_id)
+        if os.path.exists(base + ".json"):
+            data = json.load(open(base + ".json", encoding="utf-8"))
+            ScriptVM(data, self._host(sub_scene), self.flags).run()
+            return True
+        if os.path.exists(base + ".cifa"):
+            from ..framework.cifa import CifaVM
+
+            source = open(base + ".cifa", encoding="utf-8-sig").read()
+            CifaVM(source, self._host(sub_scene), {}).run()
+            return True
+        return False
 
     def _fire(self, trigger: dict, sub_scene=None):
         if os.environ.get("KYS_NO_STORY"):

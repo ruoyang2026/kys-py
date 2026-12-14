@@ -191,6 +191,12 @@ kys-py/
 - S3：AI 批量内容管线（Schema+范例+校验+headless 冒烟+golden 截图）。
 - S4：Cifa 兼容（优先 DLL+ctypes，其次纯 Python 移植 + 上游单测）。
 
+**S3/S4 已完成（最小可用）**：	ools/new_quest.py（触发器+脚本模板并自动校验/冒烟）、	ools/validate_content.py（JSON+Cifa 语法）、	ools/smoke_content.py（MockHost 逐脚本执行）；ramework/cifa.py 实现最小 Cifa 子集（数字/字符串/变量/算术比较/if/while/return/宿主函数），
+est_spot.cifa 已由它执行，JSON 与 Cifa 脚本共存。
+
+**AI 接手 Cifa 剧情方案**：AI 只写 data/，一次一个事件；输入固定为 HostAPI 函数表 + Cifa 子集语法 + 两个范例；产出 scripts/<pack>/<event>.cifa 与 	riggers.json 条目；必须通过 
+ew_quest → validate → smoke → golden(shotdiff) → 人工 diff 四道闸；单脚本建议 ≤200 行、ID 带包名前缀、once 与触发器冲突由校验器检查；禁止 import 引擎，只能用 HostAPI。解释器按需扩展（for/数组/++/--/用户函数/struct），原版脚本逐事件迁移，缺函数先补 HostAPI 映射；语义兜底为 ctypes 编译 cifa DLL。
+
 **内容布局**：`data/triggers.json` + `data/scripts/<pack>/<quest>.json`；触发器按 `(map_type, map_id, cell/区域, enter/pass/interact)` 注册，`once` 与冲突检测；MOD 按 `base → mod` 覆盖。
 
 **AI 批量规则**：引擎代码冻结，AI 只改 `data/`；每次生成一个任务；必须通过 schema、引用完整性、headless 冒烟、golden 截图四道闸；人工只审剧情 diff。

@@ -88,16 +88,25 @@ class ChoiceBox(RunNode):
 
 
 class GameScriptHost:
-    def __init__(self, save, main_scene=None, sub_scene=None):
+    def __init__(self, save, main_scene=None, sub_scene=None, flags=None):
         self.save = save
         self.main_scene = main_scene
         self.sub_scene = sub_scene
+        self.flags = flags if flags is not None else {}
+
+    def set_flag(self, name, value=1):
+        self.flags[str(name)] = value
+        return value
+
+    def get_flag(self, name):
+        return self.flags.get(str(name), 0)
 
     def say(self, speaker: str, text: str):
         SayBox(speaker, text).run()
 
-    def choice(self, options: list[str]) -> int:
-        result = ChoiceBox(options).run()
+    def choice(self, options, *rest) -> int:
+        opts = list(options) if (not rest and isinstance(options, (list, tuple))) else [options, *rest]
+        result = ChoiceBox([str(x) for x in opts]).run()
         return max(0, result)
 
     def enter_submap(self, submap_id: int):

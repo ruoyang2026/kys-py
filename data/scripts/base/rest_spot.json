@@ -1,8 +1,0 @@
-{
-  "id": "base/rest_spot",
-  "version": 1,
-  "nodes": [
-    { "op": "say", "speaker": "", "text": "這里很安靜，適合歇腳。" },
-    { "op": "end" }
-  ]
-}

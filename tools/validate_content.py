@@ -79,6 +79,20 @@ def main():
                             and int(node.get("id", -1)) not in submaps:
                         errors.append(f"{rel}[{i}]: unknown submap {node.get('id')}")
 
+    from kys.framework.cifa import CifaParser
+
+    scripts_dir = os.path.join(DATA, "scripts")
+    for dirpath, _, files in os.walk(scripts_dir):
+        for f in files:
+            if not f.endswith(".cifa"):
+                continue
+            path = os.path.join(dirpath, f)
+            rel = os.path.relpath(path, scripts_dir).replace("\\", "/")
+            try:
+                CifaParser(open(path, encoding="utf-8-sig").read()).parse()
+            except Exception as exc:
+                errors.append(f"{rel}: cifa parse error: {exc}")
+
     for err in errors:
         print("ERROR", err)
     print(f"triggers: {len(triggers)}, errors: {len(errors)}")
