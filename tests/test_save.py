@@ -1,0 +1,28 @@
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from kys.game.save import Save
+
+GAME = os.environ.get("KYS_GAME", r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(GAME, "save", "0.zip")),
+                    reason="no save data")
+def test_save_base_and_submaps():
+    save = Save(GAME)
+    assert save.load(0)
+    assert 0 <= save.base.MainMapX < 480
+    assert 0 <= save.base.MainMapY < 480
+    assert len(save.submaps) >= 80
+    assert len(save.submap_layers) == len(save.submaps)
+    assert len(save.submap_layers[0]) == 6
+    assert len(save.submap_layers[0][0]) == 64 * 64
+    info = save.submap_info(0)
+    assert "ID" in info and "MainEntranceX1" in info
+    ev = save.submap_event(0, 1)
+    assert ev is None or len(ev) == 11

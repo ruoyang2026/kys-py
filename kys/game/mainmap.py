@@ -88,6 +88,7 @@ class MainMapScene(Scene):
         self.path: list[tuple[int, int]] = []
         self.slot = -1
         self.save = None
+        self._entrance_cell = None
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -205,6 +206,32 @@ class MainMapScene(Scene):
         self.walking = True
         return True
 
+    def _check_entrance(self):
+        if self.save is None:
+            return
+        if self._entrance_cell == (self.man_x, self.man_y):
+            return
+        self._entrance_cell = None
+        for i in range(len(self.save.submaps)):
+            info = self.save.submap_info(i)
+            x1 = int(info.get("MainEntranceX1", -1))
+            y1 = int(info.get("MainEntranceY1", -1))
+            x2 = int(info.get("MainEntranceX2", -1))
+            y2 = int(info.get("MainEntranceY2", -1))
+            if x1 < 0 or y1 < 0 or x2 < 0 or y2 < 0:
+                continue
+            if min(x1, x2) <= self.man_x <= max(x1, x2) \
+                    and min(y1, y2) <= self.man_y <= max(y1, y2):
+                from .subscene import SubScene
+
+                ret = (self.man_x, self.man_y)
+                sub = SubScene(self.save, i)
+                sub.run()
+                self.man_x, self.man_y = ret
+                self._entrance_cell = ret
+                self.path = []
+                return
+
     def update_frame(self):
         eng = Engine.get_instance()
         now = eng.get_ticks()
@@ -218,6 +245,7 @@ class MainMapScene(Scene):
                 self.walking = False
                 self.walk_progress = 0.0
                 self.step = self.step % 6 + 1
+                self._check_entrance()
         if not self.walking:
             direction = self._held_dir()
             if direction:

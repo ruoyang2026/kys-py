@@ -4,7 +4,13 @@ from __future__ import annotations
 import os
 import sqlite3
 import zipfile
+from array import array
 from dataclasses import dataclass, field
+
+SUBMAP_COORD = 64
+SUBMAP_LAYERS = 6
+SUBMAP_EVENTS = 200
+SUBMAP_EVENT_SIZE = 22
 
 
 @dataclass
@@ -42,6 +48,9 @@ class Save:
         self.submaps: list[dict] = []
         self.shops: list[dict] = []
         self.bag: list[tuple[int, int]] = []
+        self.submap_layers: list[list[array]] = []
+        self.submap_events: list[array] = []
+        self.zip_entries: dict[str, bytes] = {}
 
     def slot_archive(self, number: int) -> str:
         return os.path.join(self.dir, f"{number}.zip")
@@ -53,10 +62,11 @@ class Save:
         archive = self.slot_archive(number)
         if os.path.exists(archive):
             with zipfile.ZipFile(archive) as z:
-                name = next((n for n in z.namelist() if n.lower().endswith(".db")), None)
-                if name is None:
-                    return False
-                data = z.read(name)
+                self.zip_entries = {n: z.read(n) for n in z.namelist()}
+            name = next((n for n in self.zip_entries if n.lower().endswith(".db")), None)
+            if name is None:
+                return False
+            data = self.zip_entries[name]
             conn = sqlite3.connect(":memory:")
             conn.deserialize(data)
         else:
@@ -91,7 +101,61 @@ class Save:
         self.magics = self._rows("magic")
         self.submaps = self._rows("submap")
         self.shops = self._rows("shop")
+        self._load_submap_arrays()
         return True
+
+    def _load_submap_arrays(self):
+        layers = self.zip_entries.get("s1.grp")
+        events = self.zip_entries.get("d1.grp")
+        count = len(self.submaps)
+        self.submap_layers = []
+        self.submap_events = []
+        if not layers or not events or count <= 0:
+            return
+        layer_bytes = SUBMAP_LAYERS * SUBMAP_COORD * SUBMAP_COORD * 2
+        event_bytes = SUBMAP_EVENTS * SUBMAP_EVENT_SIZE
+        for i in range(count):
+            start = i * layer_bytes
+            blob = layers[start:start + layer_bytes]
+            arr = array("h")
+            arr.frombytes(blob)
+            self.submap_layers.append(
+                [arr[j * 4096:(j + 1) * 4096] for j in range(SUBMAP_LAYERS)])
+            estart = i * event_bytes
+            earr = array("h")
+            earr.frombytes(events[estart:estart + event_bytes])
+            self.submap_events.append(earr)
+
+    def submap_layer(self, index: int, layer: int) -> array | None:
+        if 0 <= index < len(self.submap_layers):
+            return self.submap_layers[index][layer]
+        return None
+
+    def submap_event(self, index: int, event_index: int):
+        if not (0 <= index < len(self.submap_events)):
+            return None
+        if not (0 <= event_index < SUBMAP_EVENTS):
+            return None
+        arr = self.submap_events[index]
+        base = event_index * 11
+        return tuple(arr[base:base + 11])
+
+    SUBMAP_FIELDS = [
+        "ID", "Name", "ExitMusic", "EntranceMusic", "JumpSubMap", "EntranceCondition",
+        "MainEntranceX1", "MainEntranceY1", "MainEntranceX2", "MainEntranceY2",
+        "EntranceX", "EntranceY",
+        "ExitX1", "ExitX2", "ExitX3", "ExitY1", "ExitY2", "ExitY3",
+        "JumpX", "JumpY", "JumpReturnX", "JumpReturnY",
+    ]
+
+    def submap_info(self, index: int) -> dict:
+        if not (0 <= index < len(self.submaps)):
+            return {}
+        values = list(self.submaps[index].values())
+        info = {}
+        for i, name in enumerate(self.SUBMAP_FIELDS):
+            info[name] = values[i] if i < len(values) else 0
+        return info
 
     def _rows(self, table: str) -> list[dict]:
         if self.conn is None:

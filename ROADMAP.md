@@ -39,6 +39,7 @@
 - [已完成] 对照工具修正：`cap_win.py` 改用 `PrintWindow(PW_CLIENTONLY|RENDERFULLCONTENT)`，稳定抓客户区
 - [已完成] 主地图预览：解析 `earth/surface/building.002`，等距投影、图层顺序、建筑排序、逐格行走、碰撞、主角动画（`--map`，62 FPS）
 - [已完成] 存档只读：`kys/game/save.py` 直接解压 `save/N.zip` 并用 `sqlite3.deserialize` 读取，`--slot N` 从真实存档坐标启动
+- [已完成] 内景：解析 `s1.grp/d1.grp`（84 个子场景 × 6 层 × 64×64 + 200 事件），`--submap 70` 可进入“小蝦米居”，入口/出口在主地图与内景间切换
 - [已完成] 对照工具链：`tools/cap_win.py`（抓 C++ 窗口）、`tools/shotdiff.py`（像素差）、`tools/mcp_shot.py`（预留给新构建）
 - [已完成] 框架演示：`--demo` 展示瓦片、相机、精灵、粒子、九宫格面板、列表、按钮、调试 HUD
 
@@ -59,7 +60,7 @@
 | 战斗 | 完全未开始 | M1.6 |
 | 自动化测试 | 目前只有截图对照，无 pytest | M1.1 起持续补 |
 | 移植覆盖率 | `tools/port_status.py` 当前 23.6%（8726/37037 行） | 持续跟踪 |
-| 主地图预览 | `--map` 可走真实地图，63 FPS；入口事件、`smap` 内景未接 | M1.2 |
+| 主地图预览 | `--map` 可走真实地图，62 FPS；内景 `--submap` 59 FPS；经过事件、内景高度排序未接 | M1.2 |
 
 ### 目录约定（新增内容放这里）
 
@@ -120,7 +121,7 @@ kys-py/
 
 ### M1.2 主地图 / 内景行走（8–12 人日）
 
-进度：`earth/surface/building.002` 解析、等距投影、建筑排序、主角图、逐格行走（66 ms/格、连续行走、八方向朝向）、水深/墙/建筑碰撞、鼠标点击 A* 寻路、**读档启动（`--slot`，base 表）**已可用（`--map`，62 FPS）；待做入口事件、`buildx/buildy`、`smap` 内景。
+进度：`earth/surface/building.002` 解析、等距投影、建筑排序、主角图、逐格行走（66 ms/格、连续行走、八方向朝向）、水深/墙/建筑碰撞、鼠标点击 A* 寻路、读档启动（`--slot`）、`s1/d1.grp` 内景图层与事件、`smap` 内景渲染（`--submap`）、主地图入口检测与内景出口返回均已可用（`--map` 62 FPS，内景 59 FPS）；待做经过事件、`buildx/buildy`、内景高度排序。
 
 | 任务 | 交付 |
 |---|---|
@@ -303,7 +304,7 @@ kys-py/
 - [x] 解析 `mmap.zip/smap.zip` 与 `earth.002`，画出第一张主地图
 - [x] `MainScene` 走路状态机（按键延迟、连续行走、朝向、碰撞）
 - [x] `MainScene` 鼠标 A* 寻路
-- [ ] 入口/经过事件与 `smap` 内景切换
+- [x] 入口与 `smap` 内景切换（出口返回已通；经过事件待做）
 - [x] `Save` SQLite 只读（base/bag/role/item/magic/submap/shop），`--slot` 启动
 - [ ] `Types.py` 全量字段映射与写档
 - [x] pytest 骨架 + 第一批单测（6 项）

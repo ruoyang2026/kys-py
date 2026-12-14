@@ -33,6 +33,7 @@ def main(argv=None) -> int:
     parser.add_argument("--tile-scale", type=int, default=0)
     parser.add_argument("--pos", default="")
     parser.add_argument("--slot", type=int, default=-1)
+    parser.add_argument("--submap", type=int, default=-1)
     parser.add_argument("--shot", default="")
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--size", default="")
@@ -76,7 +77,22 @@ def main(argv=None) -> int:
         px, py = (int(v) for v in args.pointer.split(","))
         pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=(px, py), rel=(0, 0), buttons=(0, 0, 0)))
 
-    if args.map:
+    if args.submap >= 0:
+        from kys.game.save import Save
+        from kys.game.subscene import SubScene
+
+        save = Save(args.game_dir)
+        slot = args.slot if args.slot >= 0 else 0
+        if not save.load(slot):
+            print(f"cannot load save slot {slot}")
+            return 1
+        index = args.submap
+        for i in range(len(save.submaps)):
+            if int(save.submap_info(i).get("ID", -1)) == args.submap:
+                index = i
+                break
+        scene = SubScene(save, index)
+    elif args.map:
         from kys.game.mainmap import MainMapScene
 
         scene = MainMapScene()
