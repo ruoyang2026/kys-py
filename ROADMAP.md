@@ -47,7 +47,7 @@
 |---|---|---|
 | 标题雨滴 | 已移植，标题 diff 0.30%（与 C++ 自噪声底相同） | 已完成 |
 | 演示帧率 | 已做烘焙/批量/缓存，58–60 FPS；首帧烘焙约 0.4 s | 已完成 |
-| 启动耗时 | 冷启动 5–9 s，主要在 `pygame.display.set_mode`（D3D12 初始化）与字体加载 | M1.1 |
+| 启动耗时 | 实测 `set_mode` 约 3.7–4.6 s，且与 software/opengl/d3d11/d3d12 驱动无关（本机环境问题）；`tools/startup_bench.py` 可复测 | M1.1 |
 | 场景缩放 | 已确认：`scene` 640×360 渲染后整幅拉伸到 1280×720 UI，文字在窗口空间绘制；依据 `SDL_RenderTexture(dst=NULL)` 与 `Scene::getPositionOnWindow` 的缩放公式 | 已确认 |
 | C++ 版与源码有代差 | exe（2026-08）早于源码（2026-12），文字绘制/UI 尺寸可能不同；以源码为准、exe 只做行为参照 | 全程 |
 | MIDI 音乐 | pygame-ce 的 SDL_mixer 在 Windows 可直接加载 MIDI，已放开限制 | 已完成 |
