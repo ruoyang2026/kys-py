@@ -35,6 +35,7 @@ def main(argv=None) -> int:
     parser.add_argument("--slot", type=int, default=-1)
     parser.add_argument("--submap", type=int, default=-1)
     parser.add_argument("--ui", action="store_true")
+    parser.add_argument("--no-debug", action="store_true")
     parser.add_argument("--shot", default="")
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--size", default="")
@@ -106,6 +107,9 @@ def main(argv=None) -> int:
 
         StoryManager.instance().init(save, None)
         scene = SubScene(save, index)
+        if args.pos:
+            x, y = (int(v) for v in args.pos.split(","))
+            scene.man_x, scene.man_y = x, y
     elif args.map:
         from kys.game.mainmap import MainMapScene
 
@@ -123,6 +127,8 @@ def main(argv=None) -> int:
         scene = DemoScene()
     else:
         scene = TitleScene()
+    if args.no_debug and hasattr(scene, "debug"):
+        scene.debug = False
     scene.run()
     return 0
 

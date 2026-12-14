@@ -171,6 +171,23 @@ kys-py/
 
 进度：事件数据已解析（位置、`CurrentPic/BeginPic/EndPic/PicDelay`、`CannotWalk`、事件号），**未绘制、未交互**，所以现在进内景看不到 NPC。
 
+**原版机制（不破坏，直接沿用）**
+
+- 存储：每个子场景 64×64 的第 4 层（layer 3）是 `EventIndex`，格子 → 0..199 事件槽；每槽 `SubMapEvent` = `CannotWalk, Index, Event1/2/3, CurrentPic, EndPic, BeginPic, PicDelay, X/Y`。
+- 定义：NPC 就是“占一个事件槽 + 在 `EventIndex` 层登记格子”；`Event::modifyEvent` 改字段，`setPosition` 把新格子登记进 layer 3（旧格清 -1）。原版没有独立 NPC 表，**Cifa 通过该命令定义/移动 NPC**。
+- 渲染：`SubScene::draw` 按深度遍历可见格：地面 → 建筑（含高度）→ 主角（按深度插入）→ **事件图 `CurrentPic / 2`** → 装饰。只要 `EventIndex >= 0` 且 `CurrentPic > 0` 就绘制，**完全不看 Event1/2/3**。
+- 交互：`checkEvent1`（Enter/朝向格 → `Event1`）、`checkEvent2`（使用物品 → `Event2`）、`checkEvent3`（到达格 → `Event3`）；`CannotWalk`/建筑决定阻挡。交互与渲染各自独立。
+- 动画：`BeginPic < EndPic` 时按 tick 推进 `CurrentPic`，或按 `PicDelay` 取模。
+
+**我们的分层（对应模块，互不依赖）**
+
+- `NpcStore`（定义层）：读写事件槽与 `EventIndex`；API `define/move/set_pic/set_anim/set_block/event_ids`；只碰数据，不绘制。
+- `NpcRenderer`（渲染层）：每帧只读 `NpcStore`，按深度绘制 `smap[CurrentPic/2]`；**没有交互也渲染**。
+- `NpcInteraction`（交互层）：Enter/朝向、物品、到达三种检查；只读 `Event1/2/3`，调用 StoryVM；不决定是否渲染。
+- Cifa HostAPI：`npc_define(...)`、`npc_move(...)`、`npc_pic(...)`、`npc_anim(...)` 映射 `NpcStore`；改动回写 `d1.grp`，保持原格式。
+- 规则：**渲染不依赖交互；交互不修改 pic；定义可静态（存档 d1）或运行时（Cifa）**。
+
+
 | 任务 | 交付 | 验收 |
 |---|---|---|
 | NPC 数据绑定 | 事件层 `Index` → `SubMapEvent`；`CurrentPic/BeginPic/EndPic/PicDelay`；隐藏/朝向 | 70 号内景出现 NPC |
