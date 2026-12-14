@@ -1,6 +1,7 @@
 """Ported from src/Save.cpp, src/SaveSlot.h, src/NewSave.cpp (read-only subset)."""
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import zipfile
@@ -67,6 +68,8 @@ class Save:
         self.submap_layers: list[list[array]] = []
         self.submap_events: list[array] = []
         self.zip_entries: dict[str, bytes] = {}
+        self.story: dict = {}
+        self.slot = -1
         self.role_list: list[dict] = []
         self.role_by_id: dict[int, dict] = {}
         self.item_index: dict[int, tuple] = {}
@@ -103,6 +106,13 @@ class Save:
             if os.path.exists(events):
                 self.zip_entries["d1.grp"] = open(events, "rb").read()
         self.conn = conn
+        self.slot = number
+        raw = self.zip_entries.get("story.json")
+        if raw:
+            try:
+                self.story = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self.story = {}
         return True
 
     def load(self, number: int) -> bool:
@@ -291,7 +301,7 @@ class Save:
 
     def write(self, slot: int, base: BaseInfo | None = None, bag=None, roles=None,
               shops=None, items=None, magics=None, submaps=None,
-              submap_layers=None, submap_events=None) -> bool:
+              submap_layers=None, submap_events=None, story=None) -> bool:
         conn = self.conn
         if conn is None:
             return False
@@ -371,6 +381,8 @@ class Save:
                 layer.tobytes() for sub in submap_layers for layer in sub)
         if submap_events is not None:
             entries["d1.grp"] = b"".join(arr.tobytes() for arr in submap_events)
+        if story is not None:
+            entries["story.json"] = json.dumps(story, ensure_ascii=False).encode("utf-8")
         os.makedirs(self.dir, exist_ok=True)
         tmp = archive + ".tmp"
         try:

@@ -121,3 +121,22 @@ def test_save_write_magic_submap_layers(tmp_path):
     assert again.load(6)
     assert int(again.magics[0][key]) == old + 1
     assert int(again.submap_layers[0][0][0]) == 1234
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(GAME, "save", "0.zip")),
+                    reason="no save data")
+def test_story_persist_roundtrip(tmp_path):
+    import shutil
+    from kys.game.save import Save
+
+    game = tmp_path / "game"
+    (game / "save").mkdir(parents=True)
+    shutil.copy(os.path.join(GAME, "save", "0.zip"), game / "save" / "0.zip")
+    save = Save(str(game))
+    assert save.load(0)
+    story = {"flags": {"intro": 1}, "done": ["base/intro_house"]}
+    assert save.write(0, story=story)
+    again = Save(str(game))
+    assert again.load(0)
+    assert again.story["flags"]["intro"] == 1
+    assert again.story["done"] == ["base/intro_house"]

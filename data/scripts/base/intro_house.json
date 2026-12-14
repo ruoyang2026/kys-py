@@ -4,7 +4,16 @@
   "nodes": [
     { "op": "say", "speaker": "小蝦米", "text": "这里就是我家了。" },
     { "op": "say", "speaker": "小蝦米", "text": "先熟悉一下环境，再出门闯荡吧。" },
+    { "op": "choice", "options": [
+      { "text": "收下这份心意", "label": "yes" },
+      { "text": "先不用了", "label": "no" }
+    ] },
+    { "op": "label", "name": "yes" },
     { "op": "give_item", "item": 5, "count": 1 },
+    { "op": "jump", "label": "done" },
+    { "op": "label", "name": "no" },
+    { "op": "say", "speaker": "小蝦米", "text": "那也好，随时来找我。" },
+    { "op": "label", "name": "done" },
     { "op": "set_flag", "name": "intro_house_done", "value": 1 },
     { "op": "end" }
   ]

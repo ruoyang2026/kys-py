@@ -28,10 +28,19 @@ class StoryManager:
         return cls._inst
 
     def init(self, save, main_scene):
+        if save is not None and save is not self.save:
+            self.flags = dict(save.story.get("flags", {}))
+            self.done = set(save.story.get("done", []))
         self.save = save
         self.main_scene = main_scene
         if not self.loaded:
             self._load()
+
+    def _persist(self):
+        if self.save is None:
+            return
+        self.save.story = {"flags": self.flags, "done": sorted(self.done)}
+        self.save.write(self.save.slot, story=self.save.story)
 
     def _load(self):
         self.loaded = True
@@ -64,6 +73,7 @@ class StoryManager:
             return
         if self.run_script(trigger.get("script", ""), sub_scene) and trigger.get("once", False):
             self.done.add(key)
+        self._persist()
 
     def on_submap_enter(self, sub_scene):
         submap_id = int(sub_scene.info.get("ID", -1))

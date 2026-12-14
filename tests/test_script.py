@@ -84,3 +84,16 @@ def test_vm_choice_branch():
     ScriptVM(data, host, {}).run()
     assert ("say", "A", "picked no") in host.calls
     assert ("say", "A", "picked yes") not in host.calls
+
+
+def test_vm_battle_and_shop_stubs():
+    data = {"nodes": [
+        {"op": "battle", "id": 1},
+        {"op": "open_shop", "shop": 2},
+        {"op": "end"},
+    ]}
+    host = FakeHost()
+    host.battle = lambda battle_id=0: host.calls.append(("battle", battle_id))
+    host.open_shop = lambda shop_id=0: host.calls.append(("open_shop", shop_id))
+    ScriptVM(data, host, {}).run()
+    assert host.calls == [("battle", 1), ("open_shop", 2)]

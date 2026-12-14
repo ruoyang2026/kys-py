@@ -10,7 +10,7 @@ OPS = {
     "label", "say", "choice", "set_flag", "if_flag", "jump",
     "enter_submap", "exit_submap", "teleport",
     "give_item", "take_item", "add_team", "remove_team",
-    "wait", "end",
+    "wait", "end", "battle", "open_shop",
 }
 
 
@@ -76,6 +76,12 @@ class ScriptVM:
                 pc += 1
             elif op == "wait":
                 self.host.wait(int(node.get("ms", 100)))
+                pc += 1
+            elif op == "battle":
+                self.host.battle(int(node.get("id", 0)))
+                pc += 1
+            elif op == "open_shop":
+                self.host.open_shop(int(node.get("shop", 0)))
                 pc += 1
             elif op == "end":
                 return 0

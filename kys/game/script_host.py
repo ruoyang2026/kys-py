@@ -51,6 +51,7 @@ class ChoiceBox(RunNode):
         super().__init__()
         self.options = options
         self.index = 0
+        self.frames = 0
         self.dark_ = 1
         self.set_size(520, 120 + 44 * max(1, len(options)))
 
@@ -77,6 +78,13 @@ class ChoiceBox(RunNode):
                 self.exit_with_result(self.index)
             elif e.key == events.K_ESCAPE:
                 self.exit_with_result(-1)
+
+    def update_frame(self):
+        import os
+
+        self.frames += 1
+        if os.environ.get("KYS_AUTO_DIALOG") and self.frames > 10:
+            self.exit_with_result(self.index)
 
 
 class GameScriptHost:
@@ -146,6 +154,12 @@ class GameScriptHost:
                 self.save.base.Team[i] = -1
                 self.save.write(0, base=self.save.base)
                 return
+
+    def battle(self, battle_id: int = 0):
+        self.say("", "战斗系统尚未接入（M1.6）。")
+
+    def open_shop(self, shop_id: int = 0):
+        self.say("", "请从系统菜单打开商店。")
 
     def wait(self, ms: int):
         time.sleep(max(0, ms) / 1000.0)
