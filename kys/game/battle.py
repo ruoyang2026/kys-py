@@ -101,7 +101,7 @@ class BattleScene(Scene):
         self._bake_background()
         self._reset()
         self.last_ticks = Engine.get_ticks()
-        print(f"[battle] 时间线v2 build d1f902a+  mode={self.mode} map={self.map_id} "
+        print(f"[battle] 时间线v3 build  mode={self.mode} map={self.map_id} "
               f"(手动/特效/死亡淡出)", flush=True)
 
     def _load_roles(self):
@@ -367,6 +367,8 @@ class BattleScene(Scene):
             return
         if self.winner:
             return
+        if self.pending is not None:
+            return
         if self.mode == 0:
             if not self.order or self.order_idx >= len(self.order):
                 self._new_round()
@@ -491,7 +493,7 @@ class BattleScene(Scene):
         font = Font.get_instance()
         mode_name = "经典回合制" if self.mode == 0 else "半即时（进度条）"
         font.draw(f"{mode_name}   速度 x{self.speed_mult:g}", 20, 24, 14, (255, 230, 170, 255))
-        font.draw("时间线v2 · 手动/特效/死亡淡出", 18, eng.ui_w - 310, 14, (150, 255, 170, 255))
+        font.draw("时间线v3 · 手动/特效/死亡淡出", 18, eng.ui_w - 310, 14, (150, 255, 170, 255))
         if self.mode == 0:
             font.draw(f"第 {max(1, self.round_no)} 回合", 18, 24, 44, (220, 220, 220, 255))
         if now < self.banner_until:
