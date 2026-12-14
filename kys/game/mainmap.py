@@ -1,4 +1,4 @@
-"""Ported from src/MainScene.cpp (map layers + iso draw loop, no walking yet)."""
+"""Ported from src/MainScene.cpp (map layers, iso draw, walking)."""
 from __future__ import annotations
 
 import os
@@ -11,10 +11,35 @@ from ..core.config import GameUtil
 from ..core.engine import Engine
 from ..core.font import Font
 from ..core.textures import TextureManager
-from ..framework.node import RunNode
 from ..framework.scene import Scene
 
 MAINMAP_COORD_COUNT = 480
+TILE_W_0 = 18
+TILE_H_0 = 9
+TOWARDS_RIGHT_UP = 0
+TOWARDS_RIGHT_DOWN = 1
+TOWARDS_LEFT_UP = 2
+TOWARDS_LEFT_DOWN = 3
+
+KEY_TO_DIR = {
+    pygame.K_LEFT: (-1, 0, TOWARDS_LEFT_UP),
+    pygame.K_a: (-1, 0, TOWARDS_LEFT_UP),
+    pygame.K_DOWN: (0, 1, TOWARDS_LEFT_DOWN),
+    pygame.K_s: (0, 1, TOWARDS_LEFT_DOWN),
+    pygame.K_RIGHT: (1, 0, TOWARDS_RIGHT_DOWN),
+    pygame.K_d: (1, 0, TOWARDS_RIGHT_DOWN),
+    pygame.K_UP: (0, -1, TOWARDS_RIGHT_UP),
+    pygame.K_w: (0, -1, TOWARDS_RIGHT_UP),
+}
+
+
+def is_wall_tile(v: int) -> bool:
+    return (701 <= v <= 1139) or (1410 <= v <= 1436) or (1505 <= v <= 1621) \
+        or (1816 <= v <= 1849) or (2116 <= v <= 2144) or (2184 <= v <= 2285)
+
+
+def is_deep_water(v: int) -> bool:
+    return v == 419 or (306 <= v <= 335)
 
 
 class MapLayer:
@@ -25,7 +50,7 @@ class MapLayer:
             raw = open(path, "rb").read()
             n = min(len(raw) // 2, coord * coord)
             vals = struct.unpack("<" + "h" * n, raw[: n * 2])
-            self.data[:n] = vals
+            self.data[:n] = [v // 2 for v in vals]
 
     def at(self, x: int, y: int) -> int:
         if 0 <= x < self.coord and 0 <= y < self.coord:
@@ -38,21 +63,25 @@ class MainMapScene(Scene):
         super().__init__()
         self.tile_scale = 1
         self.force_tile_scale = 0
-        self.tile_w = 18
-        self.tile_h = 9
+        self.tile_w = TILE_W_0
+        self.tile_h = TILE_H_0
         self.man_x = 240
         self.man_y = 240
-        self.offset_x = 0
-        self.offset_y = 0
-        self.earth = None
-        self.surface = None
-        self.building = None
+        self.towards = TOWARDS_RIGHT_DOWN
+        self.step = 0
         self.debug = True
         self.last_ticks = 0.0
         self.fps = 0.0
-        self.towards = 1
-        self.step = 0
-        self.move_acc = 0.0
+        self.earth = None
+        self.surface = None
+        self.building = None
+        self.tex_tab = []
+        self.walking = False
+        self.walk_from = (0, 0)
+        self.walk_to = (0, 0)
+        self.walk_started = 0.0
+        self.walk_duration = 66.0
+        self.walk_progress = 0.0
         self.man_pic_0 = 2501
         self.man_pic_count = 7
 
@@ -60,24 +89,59 @@ class MainMapScene(Scene):
         game = GameUtil.get_instance()
         path = GameUtil.PATH() + "resource/"
         self.tile_scale = self.force_tile_scale or max(1, game.get_int("game", "tile_scale", 1))
-        self.tile_w = 18 * self.tile_scale
-        self.tile_h = 9 * self.tile_scale
+        self.tile_w = TILE_W_0 * self.tile_scale
+        self.tile_h = TILE_H_0 * self.tile_scale
         self.earth = MapLayer(path + "earth.002")
         self.surface = MapLayer(path + "surface.002")
         self.building = MapLayer(path + "building.002")
-        for layer in (self.earth, self.surface, self.building):
-            for i in range(len(layer.data)):
-                layer.data[i] //= 2
+        self.tex_tab = [None] * 4096
         w = game.get_int("game", "render_width", 1280)
         h = game.get_int("game", "render_height", 720)
         self.setup_world(max(1, w), max(1, h))
+        self.walk_duration = 66.0
         self.last_ticks = Engine.get_ticks()
 
-    def _pos(self, x: int, y: int):
-        cx = self.world_w // 2
-        cy = self.world_h // 2
-        return (x - self.man_x - (y - self.man_y)) * self.tile_w + cx, \
-               (x - self.man_x + y - self.man_y) * self.tile_h + cy
+    def can_walk(self, x: int, y: int) -> bool:
+        if x < 0 or x >= MAINMAP_COORD_COUNT or y < 0 or y >= MAINMAP_COORD_COUNT:
+            return False
+        if self.building.data[x + y * MAINMAP_COORD_COUNT] > 0:
+            return False
+        for layer in (self.earth, self.surface):
+            v = layer.data[x + y * MAINMAP_COORD_COUNT]
+            if v <= 0:
+                continue
+            if is_deep_water(v) or is_wall_tile(v):
+                return False
+        return True
+
+    def _walk_offset(self):
+        if not self.walking:
+            return 0, 0
+        dx = self.walk_to[0] - self.walk_from[0]
+        dy = self.walk_to[1] - self.walk_from[1]
+        p = self.walk_progress
+        return (-int(round((dx - dy) * self.tile_w * p)),
+                -int(round((dx + dy) * self.tile_h * p)))
+
+    def _held_dir(self):
+        keys = pygame.key.get_pressed()
+        for key, value in KEY_TO_DIR.items():
+            if keys[key]:
+                return value
+        return None
+
+    def _start_walk(self, direction) -> bool:
+        dx, dy, towards = direction
+        nx, ny = self.man_x + dx, self.man_y + dy
+        self.towards = towards
+        if not self.can_walk(nx, ny):
+            return False
+        self.walk_from = (self.man_x, self.man_y)
+        self.walk_to = (nx, ny)
+        self.walk_started = Engine.get_ticks()
+        self.walk_progress = 0.0
+        self.walking = True
+        return True
 
     def update_frame(self):
         eng = Engine.get_instance()
@@ -85,27 +149,38 @@ class MainMapScene(Scene):
         dt = min(100.0, now - self.last_ticks)
         self.last_ticks = now
         self.fps = 1000.0 / dt if dt > 0 else 0.0
-        keys = pygame.key.get_pressed()
-        dx = keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]
-        dy = keys[pygame.K_DOWN] - keys[pygame.K_UP]
-        if dx or dy:
-            self.move_acc += dt * 0.008
-            if self.move_acc >= 1.0:
-                self.move_acc = 0.0
-                self.man_x = max(0, min(MAINMAP_COORD_COUNT - 1, self.man_x + dx))
-                self.man_y = max(0, min(MAINMAP_COORD_COUNT - 1, self.man_y + dy))
-                if dy:
-                    self.towards = 0 if dy < 0 else 1
-                else:
-                    self.towards = 2 if dx < 0 else 3
+        if self.walking:
+            self.walk_progress = min(1.0, (now - self.walk_started) / self.walk_duration)
+            if self.walk_progress >= 1.0:
+                self.man_x, self.man_y = self.walk_to
+                self.walking = False
+                self.walk_progress = 0.0
                 self.step = self.step % 6 + 1
-        else:
-            self.move_acc = 0.0
-            self.step = 0
+        if not self.walking:
+            direction = self._held_dir()
+            if direction:
+                if self._start_walk(direction):
+                    pass
+            else:
+                self.step = 0
+
+    def _tex(self, value: int):
+        ent = self.tex_tab[value] if value < len(self.tex_tab) else None
+        if ent is None:
+            tex = TextureManager.get_instance().get_texture("mmap", value)
+            if tex is None:
+                self.tex_tab[value] = (None, 0, 0)
+                return None
+            tex.load()
+            if tex.tex[0] is None:
+                self.tex_tab[value] = (None, 0, 0)
+                return None
+            ent = (tex.tex[0].surf, int(tex.logical_dx), int(tex.logical_dy))
+            self.tex_tab[value] = ent
+        return ent
 
     def draw(self):
         eng = Engine.get_instance()
-        tm = TextureManager.get_instance()
         self.begin_world()
         eng.fill_color((0, 0, 0, 255), 0, 0, -1, -1)
 
@@ -114,25 +189,17 @@ class MainMapScene(Scene):
         tw, th = self.tile_w, self.tile_h
         vw = cx // tw // 2 + 6
         vs = cy // th + 4
-        prepare = eng.prepared_surface
+        off_x, off_y = self._walk_offset()
         target = eng.target if eng.target is not None else eng.window
         items = []
         append = items.append
         buildings = []
-        cache = {}
+        bappend = buildings.append
         earth = self.earth.data
         surface = self.surface.data
         building = self.building.data
         coord = MAINMAP_COORD_COUNT
-
-        def tex_for(value):
-            tex = cache.get(value)
-            if tex is None:
-                tex = tm.get_texture("mmap", value)
-                if tex is not None:
-                    tex.load()
-                cache[value] = tex
-            return tex
+        tex = self._tex
 
         for s in range(-vs, vs + 18):
             half = int(s / 2)
@@ -141,55 +208,49 @@ class MainMapScene(Scene):
                 iy = self.man_y - i + (s - half)
                 if ix < 0 or ix >= coord or iy < 0 or iy >= coord:
                     continue
-                px = (ix - self.man_x - (iy - self.man_y)) * tw + cx + self.offset_x
-                py = (ix - self.man_x + iy - self.man_y) * th + cy + self.offset_y
+                px = (ix - self.man_x - (iy - self.man_y)) * tw + cx + off_x
+                py = (ix - self.man_x + iy - self.man_y) * th + cy + off_y
                 if px < -tw * 3 or py < -th * 6 or px > self.world_w + tw * 2 or py > self.world_h + th * 6:
                     continue
                 idx = ix + iy * coord
-                value = earth[idx]
-                if value > 0:
-                    tex = tex_for(value)
-                    if tex is not None and tex.tex[0] is not None:
-                        append((prepare(tex.tex[0], (255, 255, 255), 255),
-                                (px - int(tex.logical_dx), py - int(tex.logical_dy))))
-                value = surface[idx]
-                if value > 0:
-                    tex = tex_for(value)
-                    if tex is not None and tex.tex[0] is not None:
-                        append((prepare(tex.tex[0], (255, 255, 255), 255),
-                                (px - int(tex.logical_dx), py - int(tex.logical_dy))))
-                value = building[idx]
-                if value > 0:
-                    tex = tex_for(value)
-                    if tex is not None and tex.tex[0] is not None:
-                        w = tex.w
-                        h = tex.h
-                        dy = tex.dy
+                v = earth[idx]
+                if v > 0:
+                    ent = tex(v)
+                    if ent and ent[0] is not None:
+                        append((ent[0], (px - ent[1], py - ent[2])))
+                v = surface[idx]
+                if v > 0:
+                    ent = tex(v)
+                    if ent and ent[0] is not None:
+                        append((ent[0], (px - ent[1], py - ent[2])))
+                v = building[idx]
+                if v > 0:
+                    ent = tex(v)
+                    if ent and ent[0] is not None:
+                        w = ent[0].get_width()
+                        h = ent[0].get_height()
+                        dy = ent[2]
                         c = ((ix + iy) - (w + tw * 2 - 1) // (tw * 2)
                              - (dy - h + 1) // (th // 2)) * 1024 + ix
-                        buildings.append((c, tex, px, py))
+                        bappend((c, ent, px, py))
 
         if items:
             target.blits(items, doreturn=False)
             eng.render_times += len(items)
         buildings.sort(key=lambda b: b[0])
-        for _, tex, px, py in buildings:
-            eng.set_color(tex.tex[0], (255, 255, 255, 255))
-            eng.render_texture(tex.tex[0], px - tex.logical_dx, py - tex.logical_dy)
+        for _, ent, px, py in buildings:
+            eng.render_texture(ent[0], px - ent[1], py - ent[2])
 
         man_pic = self.man_pic_0 + self.towards * self.man_pic_count + self.step
-        man_tex = tm.get_texture("mmap", man_pic)
-        if man_tex is not None:
-            man_tex.load()
-            if man_tex.tex[0] is not None:
-                eng.set_color(man_tex.tex[0], (255, 255, 255, 255))
-                eng.render_texture(man_tex.tex[0], cx - man_tex.logical_dx, cy - man_tex.logical_dy)
+        man = self._tex(man_pic)
+        if man and man[0] is not None:
+            eng.render_texture(man[0], cx - man[1], cy - man[2])
         self.end_world()
 
         if self.debug:
             Font.get_instance().draw(
                 f"FPS {self.fps:5.1f}  map {self.man_x},{self.man_y}  tile {tw}x{th}"
-                f"  world {self.world_w}x{self.world_h}  buildings {len(buildings)}",
+                f"  walk {int(self.walk_progress * 100):3d}%  buildings {len(buildings)}",
                 18, 24, self.world_h - 30, (200, 255, 200, 255))
 
     def deal_event(self, e):

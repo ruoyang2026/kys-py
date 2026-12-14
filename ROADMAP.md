@@ -37,7 +37,7 @@
 - [已完成] 粒子系统：`ParticleSystem/ParticleExample` 同构移植（numpy 状态、RAIN/FIRE/SNOW/EXPLOSION）
 - [已完成] 性能：瓦片烘焙、`blits` 批量绘制、纹理/九宫格/粒子 LUT 缓存、60 FPS 时钟
 - [已完成] 对照工具修正：`cap_win.py` 改用 `PrintWindow(PW_CLIENTONLY|RENDERFULLCONTENT)`，稳定抓客户区
-- [已完成] 主地图预览：解析 `earth/surface/building.002`，等距投影、图层顺序、建筑排序、相机平移、主角站立图（`--map`）
+- [已完成] 主地图预览：解析 `earth/surface/building.002`，等距投影、图层顺序、建筑排序、逐格行走、碰撞、主角动画（`--map`，61 FPS）
 - [已完成] 对照工具链：`tools/cap_win.py`（抓 C++ 窗口）、`tools/shotdiff.py`（像素差）、`tools/mcp_shot.py`（预留给新构建）
 - [已完成] 框架演示：`--demo` 展示瓦片、相机、精灵、粒子、九宫格面板、列表、按钮、调试 HUD
 
@@ -58,8 +58,7 @@
 | 战斗 | 完全未开始 | M1.6 |
 | 自动化测试 | 目前只有截图对照，无 pytest | M1.1 起持续补 |
 | 移植覆盖率 | `tools/port_status.py` 当前 23.6%（8726/37037 行） | 持续跟踪 |
-| 主地图预览 | `--map` 可看真实地图，~45–56 FPS；走路状态机、碰撞、入口事件未接 | M1.2 |
-| 主地图预览 | `--map` 可看真实地图，~45–56 FPS；走路状态机、碰撞、入口事件未接 | M1.2 |
+| 主地图预览 | `--map` 可走真实地图，61 FPS；入口事件、A*、`smap` 内景未接 | M1.2 |
 
 ### 目录约定（新增内容放这里）
 
@@ -95,8 +94,8 @@ kys-py/
 
 ### M1.1 平台层补全与性能（6–8 人日）[进行中]
 
-已完成：粒子系统对齐、瓦片烘焙、`blits` 批量绘制、纹理/九宫格/粒子缓存、60 FPS 时钟、对照抓图修正、`--pointer` 输入注入、鼠标移动合并、MIDI/voice 音频、`tools/port_status.py`。
-剩余：混合模式差异点、手柄/虚拟摇杆占位、符号常量对照、pytest 骨架、启动耗时。
+已完成：粒子系统对齐、瓦片烘焙、`blits` 批量绘制、纹理/九宫格/粒子缓存、60 FPS 时钟、对照抓图修正、`--pointer` 输入注入、鼠标移动合并、MIDI/voice 音频、`tools/port_status.py`、加法混合模式、手柄接口占位、`tools/cpp_symbols.py`（23 枚举/73 常量基线）、pytest 6 项。
+剩余：虚拟摇杆、启动耗时、A* 与鼠标寻路。
 
 | 任务 | 交付 |
 |---|---|
@@ -113,7 +112,7 @@ kys-py/
 
 ### M1.2 主地图 / 内景行走（8–12 人日）
 
-进度：`earth/surface/building.002` 解析、等距投影、建筑排序、相机、主角站立图已可用（`--map`）；待做走路状态机、碰撞/可行走、入口事件、`buildx/buildy`、`smap` 内景。
+进度：`earth/surface/building.002` 解析、等距投影、建筑排序、主角图、逐格行走（66 ms/格、连续行走、八方向朝向）、水深/墙/建筑碰撞已可用（`--map`，61 FPS）；待做入口事件、`buildx/buildy`、鼠标 A*、`smap` 内景。
 
 | 任务 | 交付 |
 |---|---|
@@ -294,9 +293,10 @@ kys-py/
 - [x] 写 `tools/port_status.py`，当前覆盖率 23.6%；符号常量对照并入后续
 - [x] 场景缩放已由源码确认：`scene` 640×360 拉伸到 1280×720，文字窗口空间绘制
 - [x] 解析 `mmap.zip/smap.zip` 与 `earth.002`，画出第一张主地图
-- [ ] `MainScene` 走路状态机（按键延迟、连续行走、A*、朝向）
+- [x] `MainScene` 走路状态机（按键延迟、连续行走、朝向、碰撞）
+- [ ] `MainScene` 鼠标 A* 寻路与入口/经过事件
 - [ ] `Types.py` 全量 + `Save` SQLite 读档
-- [ ] pytest 骨架 + 第一批公式单测
+- [x] pytest 骨架 + 第一批单测（6 项）
 - [x] MIDI 走 SDL_mixer 原生后端，并补 voice 通道
 - [ ] `theme.json` 增加 `groups` 示例与 `tools/scale_index.py`
 

@@ -7,12 +7,13 @@ import pygame
 
 
 class Tex:
-    __slots__ = ("surf", "color", "alpha")
+    __slots__ = ("surf", "color", "alpha", "blend")
 
     def __init__(self, surf: pygame.Surface):
         self.surf = surf
         self.color = (255, 255, 255)
         self.alpha = 255
+        self.blend = 0
 
     def get_size(self):
         return self.surf.get_size()
@@ -189,6 +190,10 @@ class Engine:
             cur = self._raw_color.get(id(tex), (255, 255, 255, 255))
             self._raw_color[id(tex)] = (cur[0], cur[1], cur[2], alpha)
 
+    def set_texture_blend_mode(self, tex, mode: int = 0):
+        if isinstance(tex, Tex):
+            tex.blend = mode
+
     def _prepare(self, tex):
         if isinstance(tex, Tex):
             surf, color, alpha = tex.surf, tex.color, tex.alpha
@@ -261,7 +266,8 @@ class Engine:
         out = self.prepared_surface(surf, color, alpha, dst.w, dst.h, angle)
         if angle:
             dst = out.get_rect(center=dst.center)
-        target.blit(out, dst.topleft)
+        flags = pygame.BLEND_RGB_ADD if (isinstance(t, Tex) and t.blend == 3) else 0
+        target.blit(out, dst.topleft, special_flags=flags)
         self.render_times += 1
 
     def render_texture_light(self, t, rect0, rect1, colors, brightness_v=None, angle: float = 0):
@@ -382,6 +388,18 @@ class Engine:
 
     def get_mouse_state(self):
         return pygame.mouse.get_pos()
+
+    def game_controller_get_button(self, key: int) -> bool:
+        return False
+
+    def game_controller_get_axis(self, axis: int) -> int:
+        return 0
+
+    def game_controller_rumble(self, low: int, high: int, ms: int):
+        pass
+
+    def check_game_controllers(self):
+        pass
 
     _start_ticks = None
 
