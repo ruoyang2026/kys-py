@@ -1,0 +1,11 @@
+{
+  "id": "base/intro_house",
+  "version": 1,
+  "nodes": [
+    { "op": "say", "speaker": "小蝦米", "text": "这里就是我家了。" },
+    { "op": "say", "speaker": "小蝦米", "text": "先熟悉一下环境，再出门闯荡吧。" },
+    { "op": "give_item", "item": 5, "count": 1 },
+    { "op": "set_flag", "name": "intro_house_done", "value": 1 },
+    { "op": "end" }
+  ]
+}

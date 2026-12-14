@@ -102,6 +102,9 @@ def main(argv=None) -> int:
             if int(save.submap_info(i).get("ID", -1)) == args.submap:
                 index = i
                 break
+        from kys.game.story import StoryManager
+
+        StoryManager.instance().init(save, None)
         scene = SubScene(save, index)
     elif args.map:
         from kys.game.mainmap import MainMapScene

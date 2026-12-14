@@ -53,6 +53,9 @@ class SubScene(Scene):
         self.walk_duration = [0.0, 33.0, 66.0, 150.0][mode if 0 <= mode < 4 else 2]
         self.setup_world(max(1, w), max(1, h))
         self.last_ticks = Engine.get_ticks()
+        from .story import StoryManager
+
+        StoryManager.instance().on_submap_enter(self)
 
     def _event_at(self, x: int, y: int):
         if not (0 <= x < SUBMAP_COORD and 0 <= y < SUBMAP_COORD):

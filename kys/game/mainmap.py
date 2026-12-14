@@ -108,6 +108,9 @@ class MainMapScene(Scene):
         self.last_ticks = Engine.get_ticks()
         if self.slot >= 0:
             self.load_save(self.slot)
+        from .story import StoryManager
+
+        StoryManager.instance().init(self.save, self)
 
     def load_save(self, slot: int) -> bool:
         from .save import Save
@@ -119,6 +122,9 @@ class MainMapScene(Scene):
         self.man_x = save.base.MainMapX
         self.man_y = save.base.MainMapY
         self.towards = save.base.FaceTowards
+        from .story import StoryManager
+
+        StoryManager.instance().init(save, self)
         if save.base.InSubMap >= 0:
             print(f"[kys-py] save slot {slot} is inside submap {save.base.InSubMap}; "
                   f"submap rendering is not implemented yet")
@@ -249,6 +255,9 @@ class MainMapScene(Scene):
         self.walking = False
         self.walk_progress = 0.0
         self.step = self.step % 6 + 1
+        from .story import StoryManager
+
+        StoryManager.instance().on_main_cell(self)
         self._check_entrance()
         return True
 

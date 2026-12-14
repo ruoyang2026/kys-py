@@ -206,6 +206,19 @@ class Save:
                 return 0
         return count
 
+    def remove_item(self, item_id: int, count: int = 1) -> bool:
+        left = count
+        for i, (iid, cnt) in enumerate(self.bag):
+            if int(iid) != item_id:
+                continue
+            take = min(left, int(cnt))
+            rest = int(cnt) - take
+            self.bag[i] = (item_id, rest) if rest > 0 else (-1, 0)
+            left -= take
+            if left <= 0:
+                break
+        return left <= 0
+
     def spend_money(self, amount: int) -> bool:
         if amount <= 0:
             return True

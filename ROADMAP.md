@@ -174,6 +174,25 @@ kys-py/
 
 > 按当前决定：M1.5 暂缓，先把 M1.3/M1.4 做完整；恢复时从 Cifa 解释器与 Event 指令集开始。
 
+#### 执行方案（已确认）
+
+**9,000 行是运行时，不是剧情**：Cifa 4,599 + Bytecode 3,008 + Event 1,615 + ScriptCifa 503。剧情本身在 `game/script/event-cifa/*.cifa`，是外部数据。
+
+**三层隔离**：`剧情数据(JSON)` → `ScriptVM(命令白名单)` → `HostAPI(版本化)` → 游戏服务（Scene/Save/UI/Battle）。脚本禁止 import 引擎；所有副作用走 HostAPI；状态集中在 `GameState.flags`。
+
+**阶段**：
+- S0：Schema、HostAPI、校验器、mock host。
+- S1：最小 VM（say/choice/set_flag/if_flag/jump/enter_submap/exit_submap/teleport/give_item/take_item/add_team/remove_team/wait/end）+ 对话/选项 UI + 触发器；跑通“主地图→70 号内景→对话→拿物品→返回”。
+
+**当前进度（S0/S1 已完成）**：`framework/script.py`（VM）、`game/script_host.py`（HostAPI + SayBox/ChoiceBox）、`game/story.py`（触发器）、`data/triggers.json` 与 `data/scripts/base/intro_house.json`、`tools/validate_content.py`、`tests/test_script.py` 已落地；`--submap 70` 进入即触发“小蝦米”对话并发放物品。flags 目前只在内存，S2 再入存档。
+- S2：flags 入存档、条件/变量、商店/战斗桩。
+- S3：AI 批量内容管线（Schema+范例+校验+headless 冒烟+golden 截图）。
+- S4：Cifa 兼容（优先 DLL+ctypes，其次纯 Python 移植 + 上游单测）。
+
+**内容布局**：`data/triggers.json` + `data/scripts/<pack>/<quest>.json`；触发器按 `(map_type, map_id, cell/区域, enter/pass/interact)` 注册，`once` 与冲突检测；MOD 按 `base → mod` 覆盖。
+
+**AI 批量规则**：引擎代码冻结，AI 只改 `data/`；每次生成一个任务；必须通过 schema、引用完整性、headless 冒烟、golden 截图四道闸；人工只审剧情 diff。
+
 | 任务 | 交付 |
 |---|---|
 | Cifa | 移植 `Cifa.cpp/CifaBytecode.cpp`，用上游 2992 行单测做等价性验证 |

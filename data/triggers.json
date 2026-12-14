@@ -1,0 +1,9 @@
+[
+  {
+    "id": "base/intro_house",
+    "map": { "type": "submap", "id": 70 },
+    "trigger": "enter",
+    "once": true,
+    "script": "base/intro_house"
+  }
+]
