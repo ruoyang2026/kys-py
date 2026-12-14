@@ -101,6 +101,8 @@ class BattleScene(Scene):
         self._bake_background()
         self._reset()
         self.last_ticks = Engine.get_ticks()
+        print(f"[battle] 时间线v2 build d1f902a+  mode={self.mode} map={self.map_id} "
+              f"(手动/特效/死亡淡出)", flush=True)
 
     def _load_roles(self):
         try:
