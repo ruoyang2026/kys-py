@@ -38,6 +38,7 @@ def main(argv=None) -> int:
     parser.add_argument("--no-debug", action="store_true")
     parser.add_argument("--battle", action="store_true")
     parser.add_argument("--battle-mode", type=int, default=-1)
+    parser.add_argument("--battle-map", type=int, default=5)
     parser.add_argument("--shot", default="")
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--size", default="")
@@ -95,7 +96,7 @@ def main(argv=None) -> int:
         from kys.game.battle import BattleScene
 
         mode = args.battle_mode if args.battle_mode >= 0 else game.get_int("game", "battle_mode", 0)
-        scene = BattleScene(mode)
+        scene = BattleScene(mode, args.battle_map)
     elif args.submap >= 0:
         from kys.game.save import Save
         from kys.game.subscene import SubScene
