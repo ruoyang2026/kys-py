@@ -1,6 +1,7 @@
 """Ported from src/MainScene.cpp (map layers, iso draw, walking)."""
 from __future__ import annotations
 
+import heapq
 import os
 import struct
 
@@ -38,8 +39,8 @@ def is_wall_tile(v: int) -> bool:
         or (1816 <= v <= 1849) or (2116 <= v <= 2144) or (2184 <= v <= 2285)
 
 
-def is_deep_water(v: int) -> bool:
-    return v == 419 or (306 <= v <= 335)
+def is_water(v: int) -> bool:
+    return v == 419 or (179 <= v <= 181) or (253 <= v <= 335) or (508 <= v <= 511)
 
 
 class MapLayer:
@@ -84,6 +85,7 @@ class MainMapScene(Scene):
         self.walk_progress = 0.0
         self.man_pic_0 = 2501
         self.man_pic_count = 7
+        self.path: list[tuple[int, int]] = []
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -110,7 +112,7 @@ class MainMapScene(Scene):
             v = layer.data[x + y * MAINMAP_COORD_COUNT]
             if v <= 0:
                 continue
-            if is_deep_water(v) or is_wall_tile(v):
+            if is_water(v) or is_wall_tile(v):
                 return False
         return True
 
@@ -129,6 +131,47 @@ class MainMapScene(Scene):
             if keys[key]:
                 return value
         return None
+
+    def find_path(self, tx: int, ty: int) -> list[tuple[int, int]]:
+        if not self.can_walk(tx, ty):
+            return []
+        start = (self.man_x, self.man_y)
+        goal = (tx, ty)
+        if start == goal:
+            return []
+        open_heap = [(abs(tx - start[0]) + abs(ty - start[1]), 0, start)]
+        best = {start: 0}
+        came = {}
+        closed = set()
+        steps = 0
+        while open_heap:
+            _, g, cur = heapq.heappop(open_heap)
+            if cur in closed:
+                continue
+            if cur == goal:
+                path = []
+                node = cur
+                while node != start:
+                    path.append(node)
+                    node = came[node]
+                path.reverse()
+                return path
+            closed.add(cur)
+            steps += 1
+            if steps > 20000:
+                break
+            cx, cy = cur
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nxt = (cx + dx, cy + dy)
+                if nxt in closed or not self.can_walk(*nxt):
+                    continue
+                ng = g + 1
+                if ng < best.get(nxt, 1 << 30):
+                    best[nxt] = ng
+                    came[nxt] = cur
+                    f = ng + abs(tx - nxt[0]) + abs(ty - nxt[1])
+                    heapq.heappush(open_heap, (f, ng, nxt))
+        return []
 
     def _start_walk(self, direction) -> bool:
         dx, dy, towards = direction
@@ -159,8 +202,28 @@ class MainMapScene(Scene):
         if not self.walking:
             direction = self._held_dir()
             if direction:
-                if self._start_walk(direction):
-                    pass
+                self.path = []
+                if not self._start_walk(direction):
+                    self.step = 0
+            elif self.path:
+                nx, ny = self.path[0]
+                dx, dy = nx - self.man_x, ny - self.man_y
+                if abs(dx) + abs(dy) != 1:
+                    self.path = []
+                    self.step = 0
+                else:
+                    if dx == 1:
+                        towards = TOWARDS_RIGHT_DOWN
+                    elif dx == -1:
+                        towards = TOWARDS_LEFT_UP
+                    elif dy == 1:
+                        towards = TOWARDS_LEFT_DOWN
+                    else:
+                        towards = TOWARDS_RIGHT_UP
+                    if self._start_walk((dx, dy, towards)):
+                        self.path.pop(0)
+                    else:
+                        self.path = []
             else:
                 self.step = 0
 
@@ -259,3 +322,19 @@ class MainMapScene(Scene):
             Engine.get_instance().stop = True
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F1:
             self.debug = not self.debug
+        if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT:
+            eng = Engine.get_instance()
+            inside, ux, uy = eng.window_to_ui_space(e.x, e.y, False)
+            if not inside:
+                return
+            wx = ux * self.world_w / eng.ui_w
+            wy = uy * self.world_h / eng.ui_h
+            cx = self.world_w // 2
+            cy = self.world_h // 2
+            ax = (wx - cx) / self.tile_w
+            ay = (wy - cy) / self.tile_h
+            a = (ax + ay) / 2
+            b = (ay - ax) / 2
+            tx = int(round(self.man_x + a))
+            ty = int(round(self.man_y + b))
+            self.path = self.find_path(tx, ty)
