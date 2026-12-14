@@ -182,6 +182,41 @@ class Save:
             "User": int(row.get("使用人", -1) or -1),
         }
 
+    MONEY_ITEM_ID = 174
+
+    def bag_count(self, item_id: int) -> int:
+        return sum(int(cnt) for iid, cnt in self.bag if int(iid) == item_id)
+
+    def add_item(self, item_id: int, count: int) -> int:
+        if count <= 0:
+            return 0
+        for i, (iid, cnt) in enumerate(self.bag):
+            if int(iid) == item_id:
+                self.bag[i] = (item_id, int(cnt) + count)
+                return 0
+        for i, (iid, cnt) in enumerate(self.bag):
+            if int(iid) < 0:
+                self.bag[i] = (item_id, count)
+                return 0
+        return count
+
+    def spend_money(self, amount: int) -> bool:
+        if amount <= 0:
+            return True
+        if self.bag_count(self.MONEY_ITEM_ID) < amount:
+            return False
+        left = amount
+        for i, (iid, cnt) in enumerate(self.bag):
+            if int(iid) != self.MONEY_ITEM_ID:
+                continue
+            take = min(left, int(cnt))
+            rest = int(cnt) - take
+            self.bag[i] = (self.MONEY_ITEM_ID, rest) if rest > 0 else (-1, 0)
+            left -= take
+            if left <= 0:
+                break
+        return left <= 0
+
     def _load_submap_arrays(self):
         layers = self.zip_entries.get("s1.grp")
         events = self.zip_entries.get("d1.grp")
@@ -235,7 +270,8 @@ class Save:
             info[name] = values[i] if i < len(values) else 0
         return info
 
-    def write(self, slot: int, base: BaseInfo | None = None, bag=None, roles=None) -> bool:
+    def write(self, slot: int, base: BaseInfo | None = None, bag=None, roles=None,
+              shops=None) -> bool:
         conn = self.conn
         if conn is None:
             return False
@@ -269,6 +305,16 @@ class Save:
                         sets = ",".join(f'"{c}"=?' for c in known)
                         conn.execute(f"update role set {sets} where rowid=?",
                                      tuple(values) + (rid,))
+            if shops is not None:
+                cur = conn.execute("select * from shop limit 1")
+                cols = [d[0] for d in cur.description]
+                rowids = [r[0] for r in conn.execute("select rowid from shop order by rowid")]
+                if cols and rowids:
+                    sets = ",".join(f'"{c}"=?' for c in cols)
+                    for rid, shop in zip(rowids, shops):
+                        values = list(shop["items"]) + list(shop["total"]) + list(shop["price"])
+                        conn.execute(f"update shop set {sets} where rowid=?",
+                                     tuple(values[:len(cols)]) + (rid,))
             conn.commit()
             data = conn.serialize()
         except sqlite3.Error:

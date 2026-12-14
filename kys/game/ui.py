@@ -277,38 +277,82 @@ class SavePanel(UIPanel):
 
 
 class ShopPanel(UIPanel):
-    def __init__(self, save):
+    def __init__(self, save, slot: int = -1):
         super().__init__(save, "商店")
+        self.slot = slot
         self.shop = 0
         self.index = 0
+        self.plan = [0] * 5
+        self.message = ""
+
+    def _shop(self):
+        return self.save.shop_list[self.shop % len(self.save.shop_list)]
+
+    def _need_money(self) -> int:
+        shop = self._shop()
+        return sum(shop["price"][i] * self.plan[i] for i in range(5))
+
+    def _buy(self):
+        if not self.save.shop_list:
+            return
+        shop = self._shop()
+        need = self._need_money()
+        if need <= 0:
+            return
+        if need > self.save.bag_count(self.save.MONEY_ITEM_ID):
+            self.message = "银两不足"
+            return
+        for i in range(5):
+            if self.plan[i] > 0:
+                self.save.add_item(shop["items"][i], self.plan[i])
+                shop["total"][i] = max(0, shop["total"][i] - self.plan[i])
+        self.save.spend_money(need)
+        if self.slot >= 0:
+            self.save.write(self.slot, bag=self.save.bag, shops=self.save.shop_list)
+        self.plan = [0] * 5
+        self.message = f"购买成功，花费 {need} 两"
 
     def draw(self):
         self.draw_bg()
         if not self.save.shop_list:
             Font.get_instance().draw("没有商店数据", 24, self.x + 40, self.y + 90)
             return
-        shop = self.save.shop_list[self.shop % len(self.save.shop_list)]
+        shop = self._shop()
         tm = TextureManager.get_instance()
-        row = 0
+        Font.get_instance().draw("名称                 价格    存货    现有   计划", 20,
+                                 self.x + 40, self.y + 70, (200, 170, 90, 255))
         for i in range(5):
             item_id = shop["items"][i]
-            if item_id < 0:
-                continue
-            y = self.y + 90 + row * 54
-            if row == self.index:
+            y = self.y + 100 + i * 54
+            if i == self.index:
                 Engine.get_instance().fill_color((90, 70, 20, 170),
                                                  self.x + 30, y - 6, self.w - 60, 50)
-            tm.render_texture("item", item_id, self.x + 40, y, RenderInfo(), 44, 44)
-            Font.get_instance().draw(self.save.item_name(item_id), 22, self.x + 110, y + 6)
-            Font.get_instance().draw(f"数量 {shop['total'][i]}", 22, self.x + 480, y + 6)
-            Font.get_instance().draw(f"价格 {shop['price'][i]}", 22, self.x + 660, y + 6)
-            row += 1
-        Font.get_instance().draw(f"商店 {self.shop + 1}/{len(self.save.shop_list)}  ←→ 切换",
-                                 20, self.x + self.w - 280, self.y + self.h - 36, (180, 220, 255, 255))
+            if item_id >= 0:
+                tm.render_texture("item", item_id, self.x + 40, y, RenderInfo(), 44, 44)
+                Font.get_instance().draw(self.save.item_name(item_id), 22, self.x + 100, y + 6)
+                owned = self.save.bag_count(item_id)
+                Font.get_instance().draw(f"{shop['price'][i]:>6}", 22, self.x + 440, y + 6)
+                Font.get_instance().draw(f"{shop['total'][i]:>6}", 22, self.x + 540, y + 6)
+                Font.get_instance().draw(f"{owned:>6}", 22, self.x + 640, y + 6)
+                Font.get_instance().draw(f"{self.plan[i]:>6}", 22, self.x + 740, y + 6)
+        need = self._need_money()
+        money = self.save.bag_count(self.save.MONEY_ITEM_ID)
+        color = (255, 120, 120, 255) if money < need else (220, 220, 200, 255)
+        Font.get_instance().draw(f"合计 {need}    现有银两 {money}", 22,
+                                 self.x + 40, self.y + 400, color)
+        Font.get_instance().draw(self.message, 20, self.x + 40, self.y + 436, (180, 255, 180, 255))
+        Font.get_instance().draw(
+            f"商店 {self.shop + 1}/{len(self.save.shop_list)}  PgUp/PgDn 切店  "
+            f"↑↓ 选择  ←→ 数量  Enter 购买  C 清空",
+            18, self.x + 30, self.y + self.h - 36, (180, 220, 255, 255))
 
     def handle_key(self, key: int) -> bool:
-        if key in (events.K_LEFT, events.K_RIGHT) and self.save.shop_list:
-            self.shop = (self.shop + (1 if key == events.K_RIGHT else -1)) % len(self.save.shop_list)
+        if not self.save.shop_list:
+            return False
+        shop = self._shop()
+        if key in (events.K_PAGEUP, events.K_PAGEDOWN):
+            self.shop = (self.shop + (1 if key == events.K_PAGEDOWN else -1)) % len(self.save.shop_list)
+            self.plan = [0] * 5
             self.index = 0
             return True
         if key == events.K_UP:
@@ -316,6 +360,20 @@ class ShopPanel(UIPanel):
             return True
         if key == events.K_DOWN:
             self.index = (self.index + 1) % 5
+            return True
+        if key == events.K_LEFT:
+            self.plan[self.index] = max(0, self.plan[self.index] - 1)
+            return True
+        if key == events.K_RIGHT:
+            self.plan[self.index] = min(shop["total"][self.index],
+                                        self.plan[self.index] + 1)
+            return True
+        if key in (events.K_RETURN, events.K_SPACE):
+            self._buy()
+            return True
+        if key == ord("c"):
+            self.plan = [0] * 5
+            self.message = ""
             return True
         return False
 
@@ -418,7 +476,7 @@ class UIOverlay(RunNode):
         self.menu_index = 0
         self.focus = 0
         self.panels = [StatusPanel(save), ItemPanel(save, slot), TeamPanel(save),
-                       ShopPanel(save), SavePanel(save), ConfigPanel(save), KeyPanel(save)]
+                       ShopPanel(save, slot), SavePanel(save), ConfigPanel(save), KeyPanel(save)]
         self.menu_rects = []
         page = int(os.environ.get("KYS_UI_PAGE", "0") or 0)
         if 0 <= page < len(self.panels):

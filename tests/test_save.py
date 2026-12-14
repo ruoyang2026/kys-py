@@ -74,3 +74,26 @@ def test_save_write_roles(tmp_path):
     assert again.load(2)
     assert int(again.role_by_id[rid]["HP"]) == 7
     assert int(again.role_by_id[rid]["MaxHP"]) == 99
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(GAME, "save", "0.zip")),
+                    reason="no save data")
+def test_money_and_bag_write(tmp_path):
+    import shutil
+    from kys.game.save import Save
+
+    game = tmp_path / "game"
+    (game / "save").mkdir(parents=True)
+    shutil.copy(os.path.join(GAME, "save", "0.zip"), game / "save" / "0.zip")
+    save = Save(str(game))
+    assert save.load(0)
+    save.bag[0] = (174, 1000)
+    save.add_item(5, 2)
+    assert save.bag_count(174) == 1000
+    assert save.spend_money(100)
+    assert save.bag_count(174) == 900
+    assert save.bag_count(5) >= 2
+    assert save.write(4, bag=save.bag)
+    again = Save(str(game))
+    assert again.load(4)
+    assert again.bag_count(174) == 900
