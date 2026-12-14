@@ -97,11 +97,21 @@ class StatusPanel(UIPanel):
 
 
 class ItemPanel(UIPanel):
-    def __init__(self, save):
+    def __init__(self, save, slot: int = -1):
         super().__init__(save, "物品")
-        self.entries = [(int(i), int(c)) for i, c in save.bag if int(i) >= 0 and int(c) > 0]
+        self.slot = slot
+        self.entries = []
         self.index = 0
         self.offset = 0
+        self._rebuild()
+
+    def _rebuild(self):
+        self.entries = [(i, int(iid), int(cnt)) for i, (iid, cnt) in enumerate(self.save.bag)
+                        if int(iid) >= 0 and int(cnt) > 0]
+        if self.entries:
+            self.index %= len(self.entries)
+        else:
+            self.index = 0
 
     def draw(self):
         self.draw_bg()
@@ -118,7 +128,7 @@ class ItemPanel(UIPanel):
             pos = self.offset + row
             if pos >= len(self.entries):
                 break
-            item_id, count = self.entries[pos]
+            item_id, count = self.entries[pos][1], self.entries[pos][2]
             y = self.y + 90 + row * 46
             if pos == self.index:
                 Engine.get_instance().fill_color((90, 70, 20, 170),
@@ -126,11 +136,11 @@ class ItemPanel(UIPanel):
             tm.render_texture("item", item_id, self.x + 40, y, RenderInfo(), 40, 40)
             Font.get_instance().draw(self.save.item_name(item_id), 22, self.x + 100, y + 4)
             Font.get_instance().draw(f"x{count}", 22, self.x + 560, y + 4)
-        item_id, _ = self.entries[self.index]
+        item_id = self.entries[self.index][1]
         Font.get_instance().draw(self.save.item_intro(item_id), 20,
                                  self.x + 30, self.y + self.h - 90, (220, 220, 200, 255))
-        Font.get_instance().draw(f"{self.index + 1}/{len(self.entries)}  ↑↓ 选择", 20,
-                                 self.x + self.w - 240, self.y + self.h - 36, (180, 220, 255, 255))
+        Font.get_instance().draw(f"{self.index + 1}/{len(self.entries)}  ↑↓ 选择  Enter 丢弃", 20,
+                                 self.x + self.w - 360, self.y + self.h - 36, (180, 220, 255, 255))
 
     def handle_key(self, key: int) -> bool:
         if key == events.K_UP:
@@ -138,6 +148,16 @@ class ItemPanel(UIPanel):
             return True
         if key == events.K_DOWN:
             self.index = (self.index + 1) % max(1, len(self.entries))
+            return True
+        if key in (events.K_RETURN, events.K_SPACE) and self.entries:
+            bag_index, item_id, count = self.entries[self.index]
+            if count <= 1:
+                self.save.bag[bag_index] = (-1, 0)
+            else:
+                self.save.bag[bag_index] = (item_id, count - 1)
+            if self.slot >= 0:
+                self.save.write(self.slot, bag=self.save.bag)
+            self._rebuild()
             return True
         return False
 
@@ -184,7 +204,7 @@ class SavePanel(UIPanel):
                 Engine.get_instance().fill_color((90, 70, 20, 170), x - 8, y - 6, 410, 46)
             state = "有存档" if self._exists(slot) else "空"
             Font.get_instance().draw(f"{slot:2d}   {state}", 24, x, y)
-        Font.get_instance().draw("Enter 读取选中存档  ↑↓ 选择  ← 返回", 20,
+        Font.get_instance().draw("Enter 读取   S 写入   ↑↓ 选择   ← 返回", 20,
                                  self.x + 30, self.y + self.h - 36, (180, 220, 255, 255))
 
     def handle_key(self, key: int) -> bool:
@@ -198,6 +218,9 @@ class SavePanel(UIPanel):
             if self._exists(self.index):
                 self.result = self.index
                 return True
+        if key == ord("s"):
+            self.result = 100 + self.index
+            return True
         return False
 
 
@@ -335,13 +358,14 @@ class KeyPanel(UIPanel):
 
 
 class UIOverlay(RunNode):
-    def __init__(self, save):
+    def __init__(self, save, slot: int = -1):
         super().__init__()
         self.save = save
+        self.slot = slot
         self.dark_ = 1
         self.menu_index = 0
         self.focus = 0
-        self.panels = [StatusPanel(save), ItemPanel(save), TeamPanel(save),
+        self.panels = [StatusPanel(save), ItemPanel(save, slot), TeamPanel(save),
                        ShopPanel(save), SavePanel(save), ConfigPanel(save), KeyPanel(save)]
         self.menu_rects = []
         page = int(os.environ.get("KYS_UI_PAGE", "0") or 0)

@@ -55,7 +55,7 @@
 | MIDI 音乐 | pygame-ce 的 SDL_mixer 在 Windows 可直接加载 MIDI，已放开限制 | 已完成 |
 | 输入注入 | `tools/cpp_probe.py` 的 PostMessage/鼠标事件无法稳定送入 C++ 窗口（焦点/raw input），暂作手工对照 | 后续 |
 | 繁简转换 | `cc/TSCharacters.txt` 编码未核验，当前测试字符为恒等映射 | M1.3 |
-| 存档 | `save.py` 已能只读 `base/bag/role/item/magic/submap/shop`；写档与完整字段映射待做 | M1.4 |
+| 存档 | 只读 7 表 + 写回 base/bag + zip 重打包已通；全字段写回待做 | M1.4 |
 | 剧情 | Cifa 解释器尚未移植 | M1.5 |
 | 战斗 | 完全未开始 | M1.6 |
 | 自动化测试 | 目前只有截图对照，无 pytest | M1.1 起持续补 |
@@ -134,7 +134,7 @@ kys-py/
 
 ### M1.3 UI 套件完整（10–14 人日）
 
-进度（三批已完成）：ESC 系统菜单含 状态 / 物品 / 队伍 / 商店 / 存档 / 设置 / 按键 七个面板；设置项可改并写回 `kysmod.ini`（战斗模式/音乐/音效/简繁）；通用 `InputBox`、`ConfirmBox` 控件已入库。待做：物品使用/丢弃、商店买卖（依赖写档）、写档。
+进度（四批已完成）：七个面板 + 设置落盘 + `InputBox/ConfirmBox`；物品可丢弃并**写回存档**；存档面板支持 `Enter` 读取、`S` 写入（base + bag，zip 重打包，`sqlite3.serialize`）。待做：物品使用效果、商店买卖（金钱语义）。
 
 | 任务 | 交付 |
 |---|---|

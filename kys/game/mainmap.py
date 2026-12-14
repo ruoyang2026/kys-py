@@ -370,13 +370,25 @@ class MainMapScene(Scene):
 
         old_debug = self.debug
         self.debug = False
-        overlay = UIOverlay(self.save)
+        overlay = UIOverlay(self.save, self.slot)
         result = overlay.run()
         self.debug = old_debug
-        if result >= 0:
+        if 100 <= result < 200:
+            self.save_game(result - 100)
+        elif result >= 0:
             self.load_save(result)
             self.path = []
             self._entrance_cell = None
+
+    def save_game(self, slot: int):
+        if self.save is None:
+            return
+        self.save.base.MainMapX = self.man_x
+        self.save.base.MainMapY = self.man_y
+        self.save.base.InSubMap = -1
+        self.save.base.FaceTowards = self.towards
+        self.save.write(slot, base=self.save.base, bag=self.save.bag)
+        self.slot = slot
 
     def deal_event(self, e):
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F12:

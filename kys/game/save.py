@@ -221,6 +221,55 @@ class Save:
             info[name] = values[i] if i < len(values) else 0
         return info
 
+    def write(self, slot: int, base: BaseInfo | None = None, bag=None) -> bool:
+        conn = self.conn
+        if conn is None:
+            return False
+        try:
+            if base is not None:
+                values = [base.InShip, base.InSubMap, base.MainMapX, base.MainMapY,
+                          base.SubMapX, base.SubMapY, base.FaceTowards, base.ShipX,
+                          base.ShipY, base.ShipX1, base.ShipY1, base.Encode] + list(base.Team)
+                cur = conn.execute("select * from base limit 1")
+                cols = [d[0] for d in cur.description]
+                if cols:
+                    sets = ",".join(f'"{c}"=?' for c in cols)
+                    conn.execute(f"update base set {sets}", values[:len(cols)])
+            if bag is not None:
+                cur = conn.execute("select * from bag limit 1")
+                cols = [d[0] for d in cur.description]
+                rowids = [r[0] for r in conn.execute("select rowid from bag order by rowid")]
+                if cols and rowids:
+                    sets = ",".join(f'"{c}"=?' for c in cols)
+                    for rid, entry in zip(rowids, bag):
+                        conn.execute(f"update bag set {sets} where rowid=?",
+                                     (int(entry[0]), int(entry[1]), rid))
+            conn.commit()
+            data = conn.serialize()
+        except sqlite3.Error:
+            return False
+
+        archive = self.slot_archive(slot)
+        entries: dict[str, bytes] = {}
+        if os.path.exists(archive):
+            with zipfile.ZipFile(archive) as z:
+                entries = {n: z.read(n) for n in z.namelist()}
+        elif os.path.exists(self.slot_archive(0)):
+            with zipfile.ZipFile(self.slot_archive(0)) as z:
+                entries = {n: z.read(n) for n in z.namelist()}
+        dbname = next((n for n in entries if n.lower().endswith(".db")), f"{slot}.db")
+        entries[dbname] = data
+        os.makedirs(self.dir, exist_ok=True)
+        tmp = archive + ".tmp"
+        try:
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, blob in entries.items():
+                    z.writestr(name, blob)
+            os.replace(tmp, archive)
+        except OSError:
+            return False
+        return True
+
     def _rows(self, table: str) -> list[dict]:
         if self.conn is None:
             return []

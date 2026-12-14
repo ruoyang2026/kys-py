@@ -31,3 +31,25 @@ def test_save_base_and_submaps():
     assert isinstance(role.get("Name"), str)
     assert isinstance(save.item_name(0), str)
     assert isinstance(save.item_intro(0), str)
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(GAME, "save", "0.zip")),
+                    reason="no save data")
+def test_save_write_roundtrip(tmp_path):
+    import shutil
+    from kys.game.save import Save
+
+    game = tmp_path / "game"
+    (game / "save").mkdir(parents=True)
+    shutil.copy(os.path.join(GAME, "save", "0.zip"), game / "save" / "0.zip")
+    save = Save(str(game))
+    assert save.load(0)
+    save.base.MainMapX = 123
+    save.base.MainMapY = 45
+    save.bag[0] = (77, 9)
+    assert save.write(1, base=save.base, bag=save.bag)
+    again = Save(str(game))
+    assert again.load(1)
+    assert again.base.MainMapX == 123
+    assert again.base.MainMapY == 45
+    assert tuple(again.bag[0]) == (77, 9)
