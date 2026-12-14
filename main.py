@@ -36,6 +36,8 @@ def main(argv=None) -> int:
     parser.add_argument("--submap", type=int, default=-1)
     parser.add_argument("--ui", action="store_true")
     parser.add_argument("--no-debug", action="store_true")
+    parser.add_argument("--battle", action="store_true")
+    parser.add_argument("--battle-mode", type=int, default=-1)
     parser.add_argument("--shot", default="")
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--size", default="")
@@ -89,7 +91,12 @@ def main(argv=None) -> int:
         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE,
                                              mod=0, unicode="\x1b", scancode=0))
 
-    if args.submap >= 0:
+    if args.battle:
+        from kys.game.battle import BattleScene
+
+        mode = args.battle_mode if args.battle_mode >= 0 else game.get_int("game", "battle_mode", 0)
+        scene = BattleScene(mode)
+    elif args.submap >= 0:
         from kys.game.save import Save
         from kys.game.subscene import SubScene
 
