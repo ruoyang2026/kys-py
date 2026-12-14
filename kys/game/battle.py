@@ -24,7 +24,7 @@ TILE_W, TILE_H = 18, 9
 CENTER_X, CENTER_Y = 32, 32
 FRAME_MS = 45.0
 MAGIC_EFFECTS = [5, 7, 8, 9, 13, 14]
-NORMAL_EFFECTS = [0, 1, 2, 3, 4]
+NORMAL_EFFECTS = [9, 13, 14, 15]
 
 
 class Unit:
@@ -64,6 +64,12 @@ class BattleScene(Scene):
         self.fade_alpha = 255
         self.pending_winner = ""
         self.acting: Unit | None = None
+        self.auto = False
+        self.pending: Unit | None = None
+        self.phase = ""
+        self.cmd = 0
+        self.targets: list[Unit] = []
+        self.target_idx = 0
         self.round_no = 0
         self.order: list[Unit] = []
         self.order_idx = 0
@@ -218,6 +224,11 @@ class BattleScene(Scene):
         self.frame_timer = 0.0
         self._dbg_hit = False
         self._dbg_fade = None
+        self.pending = None
+        self.phase = ""
+        self.cmd = 0
+        self.targets = []
+        self.target_idx = 0
         for u in self.units:
             u.progress = 0.0
             u.removed = False
@@ -233,12 +244,18 @@ class BattleScene(Scene):
     def _alive_enemies(self, unit: Unit):
         return [u for u in self.units if u.hp > 0 and not u.removed and u.ally != unit.ally]
 
-    def _start_action(self, unit: Unit, now: float):
+    def _start_action(self, unit: Unit, now: float, target: Unit | None = None,
+                      cmd: int | None = None):
         targets = self._alive_enemies(unit)
         if not targets:
             return
-        target = random.choice(targets)
+        if target is None or target.hp <= 0:
+            target = random.choice(targets)
         use_magic = unit.mp >= 10 and random.random() < 0.5
+        if cmd == 1:
+            use_magic = False
+        elif cmd == 2:
+            use_magic = unit.mp >= 10
         base = unit.atk + random.randint(0, 8) - target.dfs // 2
         counts = self._frame_counts(unit.head)
         if use_magic:
@@ -274,6 +291,24 @@ class BattleScene(Scene):
             self.log.append(f"{unit.name} 出招")
         self.log = self.log[-5:]
 
+    def _commit(self, cmd: int):
+        unit = self.pending
+        self.pending = None
+        self.phase = ""
+        self.cmd = 0
+        if unit is None:
+            return
+        if self.mode == 1:
+            unit.progress -= 1000
+        if cmd == 3:
+            self.log.append(f"{unit.name} 等待")
+            self.log = self.log[-5:]
+            return
+        target = None
+        if self.targets:
+            target = self.targets[self.target_idx % len(self.targets)]
+        self._start_action(unit, Engine.get_instance().get_ticks(), target=target, cmd=cmd)
+
     def _apply_hit(self, act: dict, now: float):
         target = act["target"]
         dmg = act["dmg"]
@@ -297,7 +332,7 @@ class BattleScene(Scene):
 
     def _step_frame(self, now: float):
         if self.fading:
-            self.fade_alpha -= 25
+            self.fade_alpha -= 15
             if self.fade_alpha <= 0:
                 self.fade_alpha = 0
                 for u in self.units:
@@ -337,6 +372,11 @@ class BattleScene(Scene):
                 unit = self.order[self.order_idx]
                 self.order_idx += 1
                 if unit.hp > 0:
+                    if unit.ally and not self.auto:
+                        self.pending = unit
+                        self.phase = "command"
+                        self.cmd = 0
+                        return
                     self._start_action(unit, now)
                     return
             self._new_round()
@@ -347,6 +387,11 @@ class BattleScene(Scene):
             ready = [u for u in self.units if u.hp > 0 and u.progress > 1000]
             if ready:
                 unit = max(ready, key=lambda u: u.progress)
+                if unit.ally and not self.auto:
+                    self.pending = unit
+                    self.phase = "command"
+                    self.cmd = 0
+                    return
                 unit.progress -= 1000
                 self._start_action(unit, now)
 
@@ -434,6 +479,10 @@ class BattleScene(Scene):
             frame = min(act["eft_frames"] - 1, act["t"] - act["hit"])
             tm.render_texture(f"eft/eft{act['eft']:03d}", frame,
                               int(act["target"].pos[0]), int(act["target"].pos[1]))
+        if self.phase == "target" and self.targets:
+            t = self.targets[self.target_idx % len(self.targets)]
+            pygame.draw.ellipse(eng.target, (255, 220, 60),
+                                (int(t.pos[0]) - 24, int(t.pos[1]) + 14, 48, 14), 2)
         self.end_world()
         self._debug_capture()
 
@@ -445,6 +494,13 @@ class BattleScene(Scene):
         if now < self.banner_until:
             font.draw(self.banner, 30, eng.ui_w // 2 - 80, 20, (255, 240, 180, 255))
         self._draw_side_panels()
+        if self.phase == "command" and self.pending is not None:
+            font.draw(f"我方 {self.pending.name}： [1] 攻击   [2] 武功   [3] 等待   [T] 自动", 24,
+                      340, 550, (255, 240, 160, 255))
+        elif self.phase == "target" and self.targets:
+            t = self.targets[self.target_idx % len(self.targets)]
+            font.draw(f"选择目标：{t.name}   ←→ 切换   Enter 确认   Esc 返回", 24,
+                      360, 550, (255, 240, 160, 255))
         for i, line in enumerate(self.log):
             font.draw(line, 16, 24, eng.ui_h - 150 + i * 22, (220, 220, 200, 255))
         for fx, fy, text, color, ttl in self.floaters:
@@ -497,6 +553,37 @@ class BattleScene(Scene):
 
     def deal_event(self, e):
         if e.type != events.EVENT_KEY_DOWN:
+            return
+        if self.phase == "command":
+            if e.key == ord("1"):
+                self.cmd = 1
+                self.targets = self._alive_enemies(self.pending)
+                self.target_idx = 0
+                self.phase = "target"
+            elif e.key == ord("2"):
+                if self.pending is not None and self.pending.mp >= 10:
+                    self.cmd = 2
+                    self.targets = self._alive_enemies(self.pending)
+                    self.target_idx = 0
+                    self.phase = "target"
+            elif e.key == ord("3"):
+                self._commit(3)
+            elif e.key == ord("t"):
+                self.auto = True
+                self._commit(1 if random.random() < 0.6 else 2)
+            return
+        if self.phase == "target":
+            if e.key in (events.K_LEFT, events.K_UP):
+                self.target_idx = (self.target_idx - 1) % max(1, len(self.targets))
+            elif e.key in (events.K_RIGHT, events.K_DOWN):
+                self.target_idx = (self.target_idx + 1) % max(1, len(self.targets))
+            elif e.key in (events.K_RETURN, events.K_SPACE):
+                self._commit(self.cmd)
+            elif e.key == events.K_ESCAPE:
+                self.phase = "command"
+            return
+        if e.key == ord("t") and self.action is None and not self.fading:
+            self.auto = not self.auto
             return
         if e.key == events.K_ESCAPE:
             self.set_exit(True)
