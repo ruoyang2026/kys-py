@@ -1,0 +1,19 @@
+{
+  "name": "default",
+  "scale": 1,
+  "ui": { "width": 1280, "height": 720 },
+  "world": { "width": 1280, "height": 720 },
+  "resource_root": "{game}/resource",
+  "font": {
+    "main": "{game}/font/chinese.ttf",
+    "fallback": "{game}/font/english.ttf"
+  },
+  "groups": {},
+  "aliases": {
+    "ui/panel": ["title", 126],
+    "ui/button_ok": ["title", 3],
+    "ui/button_load": ["title", 4],
+    "ui/button_exit": ["title", 6]
+  },
+  "audio": {}
+}

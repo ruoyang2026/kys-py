@@ -1,0 +1,98 @@
+import argparse
+import os
+import sys
+
+import pygame
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, ROOT)
+
+from kys.core.audio import Audio
+from kys.core.config import GameUtil
+from kys.core.engine import Engine
+from kys.core.font import Font
+from kys.core.textures import TextureManager
+from kys.core.theme import Theme
+from kys.game.title import TitleScene
+
+
+def parse_size(text: str):
+    try:
+        w, h = text.lower().split("x")
+        return int(w), int(h)
+    except Exception:
+        return 1280, 720
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="kys-py framework")
+    parser.add_argument("game_dir", nargs="?", default=r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+    parser.add_argument("--theme", default="")
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--map", action="store_true")
+    parser.add_argument("--tile-scale", type=int, default=0)
+    parser.add_argument("--pos", default="")
+    parser.add_argument("--shot", default="")
+    parser.add_argument("--frames", type=int, default=0)
+    parser.add_argument("--size", default="")
+    parser.add_argument("--pointer", default="")
+    args = parser.parse_args(argv)
+
+    game = GameUtil.init(args.game_dir)
+    theme_path = args.theme or os.path.join(ROOT, "assets", "default", "theme.json")
+    theme = Theme(theme_path if os.path.exists(theme_path) else None, args.game_dir)
+
+    if args.size:
+        ui_w, ui_h = parse_size(args.size)
+    else:
+        ui_w = int(theme.ui.get("width", 1280))
+        ui_h = int(theme.ui.get("height", 720))
+
+    title = game.get_str("game", "title", "All Heroes in Kam Yung Stories")
+    eng = Engine.get_instance()
+    if eng.init(ui_w, ui_h, title, game.get_int("game", "fullscreen", 0)) != 0:
+        return 1
+
+    tm = TextureManager.get_instance()
+    tm.set_load_from_path(game.get_int("game", "png_from_path", 0))
+    tm.set_load_all(game.get_int("game", "load_all_png", 0))
+    tm.set_theme(theme)
+
+    font = Font.get_instance()
+    font.set_fonts(theme.font_main, theme.font_fallback)
+    font.set_simplified(game.get_int("game", "simplified_chinese", 1))
+
+    audio = Audio.get_instance()
+    audio.init(theme, args.game_dir)
+    audio.set_volume(game.get_int("music", "volume", 50))
+    audio.set_volume_wav(game.get_int("music", "volumewav", 50))
+
+    if args.shot:
+        eng.shot_path = args.shot
+        eng.shot_after = args.frames or 30
+
+    if args.pointer:
+        px, py = (int(v) for v in args.pointer.split(","))
+        pygame.event.post(pygame.event.Event(pygame.MOUSEMOTION, pos=(px, py), rel=(0, 0), buttons=(0, 0, 0)))
+
+    if args.map:
+        from kys.game.mainmap import MainMapScene
+
+        scene = MainMapScene()
+        if args.tile_scale:
+            scene.force_tile_scale = args.tile_scale
+        if args.pos:
+            x, y = (int(v) for v in args.pos.split(","))
+            scene.man_x, scene.man_y = x, y
+    elif args.demo:
+        from kys.game.demo import DemoScene
+
+        scene = DemoScene()
+    else:
+        scene = TitleScene()
+    scene.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.pyo
+out/
+*.log
+.venv/
+venv/
+dbg.py
