@@ -1,12 +1,13 @@
-"""Quick battle demo using real assets: battle map, fight sprites, eft effects.
+"""Battle demo (classic / semi-real-time) with real map, sprites, effects.
 
-Modes: classic turn-based (0) and semi-real-time ATB (1).
-Random party vs random enemies, auto actions; press M to switch mode live.
+Timeline: action -> frames (fightframe style) -> hit frame (damage/number) ->
+eft effect from mid-animation -> finish -> dead fade (alpha 255..0) -> remove.
 """
 from __future__ import annotations
 
 import os
 import random
+import re
 import struct
 
 import pygame
@@ -21,7 +22,9 @@ from ..framework.scene import Scene
 WORLD_W, WORLD_H = 640, 360
 TILE_W, TILE_H = 18, 9
 CENTER_X, CENTER_Y = 32, 32
-BATTLE_EFFECTS = [5, 7, 8, 9, 13, 14]
+FRAME_MS = 45.0
+MAGIC_EFFECTS = [5, 7, 8, 9, 13, 14]
+NORMAL_EFFECTS = [0, 1, 2, 3, 4]
 
 
 class Unit:
@@ -38,12 +41,10 @@ class Unit:
         self.ally = ally
         self.cell = cell
         self.facing = facing
-        self.alive = True
-        self.progress = 0.0
-        self.anim_start = -1.0
-        self.anim_len = 400.0
-        self.hit_start = -1.0
         self.pos = (0, 0)
+        self.progress = 0.0
+        self.removed = False
+        self.hit_until = 0.0
 
 
 class BattleScene(Scene):
@@ -56,22 +57,24 @@ class BattleScene(Scene):
         self.background = None
         self.log: list[str] = []
         self.floaters: list[list] = []
-        self.effects: list[list] = []
         self.banner = ""
         self.banner_until = 0.0
-        self.acting = None
+        self.action = None
+        self.fading = False
+        self.fade_alpha = 255
+        self.pending_winner = ""
+        self.acting: Unit | None = None
         self.round_no = 0
         self.order: list[Unit] = []
         self.order_idx = 0
-        self.next_action_at = 0.0
-        self.cooldown = 0.0
         self.winner = ""
         self.paused = False
+        self.frame_timer = 0.0
         self.last_ticks = 0.0
         self.save = None
         self.role_pool: list[dict] = []
         self.magic_names: list[str] = []
-        self.frame_counts: dict[str, int] = {}
+        self.frame_cache: dict[int, list[int]] = {}
         self.eft_counts: dict[int, int] = {}
         self.fake_pool = [
             ("小蝦米", 0, 90, 40, 30, 20, 42),
@@ -147,22 +150,24 @@ class BattleScene(Scene):
         eng.set_render_main_texture()
         self.background = eng.tex_map["battle_bg"].surf
 
-    def _frame_count(self, head: int) -> int:
-        group = f"fight/fight{head:03d}"
-        if group in self.frame_counts:
-            return self.frame_counts[group]
-        tm = TextureManager.get_instance()
-        count = 10
+    def _frame_counts(self, head: int) -> list[int]:
+        if head in self.frame_cache:
+            return self.frame_cache[head]
+        counts = [0, 0, 0, 0, 0]
         try:
-            tex_group = tm.get_texture_group(group)
-            text = tex_group.get_file_content("fightframe.txt")
-            nums = [int(x) for x in __import__("re").findall(r"\d+", text)]
-            if len(nums) >= 2:
-                count = max(1, nums[1])
+            group = f"fight/fight{head:03d}"
+            text = TextureManager.get_instance().get_texture_group(group).get_file_content("fightframe.txt")
+            nums = [int(x) for x in re.findall(r"\d+", text)]
+            for i in range(len(nums) // 2):
+                style, n = nums[i * 2], nums[i * 2 + 1]
+                if 0 <= style < 5:
+                    counts[style] = n
         except Exception:
-            count = 10
-        self.frame_counts[group] = count
-        return count
+            pass
+        if not any(counts):
+            counts[0] = 10
+        self.frame_cache[head] = counts
+        return counts
 
     def _eft_count(self, eid: int) -> int:
         if eid in self.eft_counts:
@@ -199,105 +204,149 @@ class BattleScene(Scene):
         self.units = allies + enemies
         self.log = ["战斗开始：随机队伍 vs 随机敌人"]
         self.floaters = []
-        self.effects = []
         self.banner = ""
+        self.action = None
+        self.fading = False
+        self.fade_alpha = 255
+        self.pending_winner = ""
         self.acting = None
         self.round_no = 0
         self.order = []
         self.order_idx = 0
-        self.next_action_at = 0.0
-        self.cooldown = 0.0
         self.winner = ""
         self.paused = False
+        self.frame_timer = 0.0
         for u in self.units:
             u.progress = 0.0
-            u.anim_start = -1.0
-            u.hit_start = -1.0
-        if self.mode == 0:
-            self._new_round()
+            u.removed = False
+            u.hit_until = 0.0
 
-    # ---------------- battle logic ----------------
+    # ---------------- timeline ----------------
     def _new_round(self):
-        living = [u for u in self.units if u.alive]
+        living = [u for u in self.units if u.hp > 0]
         self.order = sorted(living, key=lambda u: (-u.speed, -u.atk))
         self.order_idx = 0
         self.round_no += 1
-        self.next_action_at = Engine.get_ticks() + 350.0 / self.speed_mult
 
-    def _update_classic(self, now: float):
-        if self.winner or self.paused:
-            return
-        if now < self.next_action_at:
-            return
-        if self.order_idx >= len(self.order):
-            self._new_round()
-            return
-        unit = self.order[self.order_idx]
-        self.order_idx += 1
-        if unit.alive:
-            self._act(unit, now)
-            self.next_action_at = now + 520.0 / self.speed_mult
+    def _alive_enemies(self, unit: Unit):
+        return [u for u in self.units if u.hp > 0 and not u.removed and u.ally != unit.ally]
 
-    def _update_semi(self, now: float, dt: float):
-        if self.winner or self.paused:
-            return
-        if self.cooldown > 0:
-            self.cooldown -= dt / 16.666
-            return
-        for u in self.units:
-            if u.alive:
-                u.progress += u.speed / 4.0 * self.speed_mult
-        ready = [u for u in self.units if u.alive and u.progress > 1000]
-        if not ready:
-            return
-        unit = max(ready, key=lambda u: u.progress)
-        unit.progress -= 1000
-        self._act(unit, now)
-        self.cooldown = 16.0 / self.speed_mult
-
-    def _act(self, unit: Unit, now: float):
-        targets = [u for u in self.units if u.alive and u.ally != unit.ally]
+    def _start_action(self, unit: Unit, now: float):
+        targets = self._alive_enemies(unit)
         if not targets:
             return
         target = random.choice(targets)
         use_magic = unit.mp >= 10 and random.random() < 0.5
         base = unit.atk + random.randint(0, 8) - target.dfs // 2
-        magic_name = ""
+        counts = self._frame_counts(unit.head)
         if use_magic:
             unit.mp -= 10
             dmg = max(1, int(max(1, base) * 1.4) + 8)
+            style = random.randint(1, 4)
+            while style > 0 and counts[style] <= 0:
+                style -= 1
+            eft = random.choice(MAGIC_EFFECTS)
             magic_name = random.choice(self.magic_names) if self.magic_names else "武功"
-            text = f"{unit.name} 施展{magic_name} → {target.name} -{dmg}"
         else:
             dmg = max(1, base)
-            text = f"{unit.name} 攻击 {target.name} -{dmg}"
+            style = 0
+            if counts[style] <= 0:
+                style = next((i for i, c in enumerate(counts) if c > 0), 0)
+            eft = random.choice(NORMAL_EFFECTS)
+            magic_name = ""
+        frames = max(1, counts[style])
+        base_pic = sum(counts[i] * 4 for i in range(style))
+        eft_frames = self._eft_count(eft)
+        self.action = {
+            "actor": unit, "target": target, "style": style, "frames": frames,
+            "base": base_pic, "eft": eft, "eft_frames": eft_frames, "t": 0,
+            "hit": frames // 2, "hit_done": False, "dmg": dmg,
+            "cycle": frames // 2 + eft_frames + 4,
+        }
         self.acting = unit
-        unit.anim_start = now
-        unit.anim_len = 420.0 / self.speed_mult
-        target.hp -= dmg
-        target.hit_start = now
-        self.floaters.append([target.pos[0], target.pos[1] - 44, f"-{dmg}",
-                              (255, 120, 120) if target.ally else (255, 220, 120), 900.0])
-        eid = random.choice(BATTLE_EFFECTS) if use_magic else random.choice([0, 1, 2, 3, 4])
-        self.effects.append([eid, target.pos[0], target.pos[1], now, 650.0 / self.speed_mult,
-                             self._eft_count(eid)])
         if magic_name:
             self.banner = magic_name
-            self.banner_until = now + 900.0
-        self.log.append(text)
-        self.log = self.log[-4:]
+            self.banner_until = now + 1200.0
+            self.log.append(f"{unit.name} 施展{magic_name}")
+        else:
+            self.log.append(f"{unit.name} 出招")
+        self.log = self.log[-5:]
+
+    def _apply_hit(self, act: dict, now: float):
+        target = act["target"]
+        dmg = act["dmg"]
+        target.hp -= dmg
+        target.hit_until = now + 180.0
+        self.floaters.append([target.pos[0], target.pos[1] - 44, f"-{dmg}",
+                              (255, 120, 120) if target.ally else (255, 220, 120), 900.0])
+        self.log.append(f"{act['actor'].name} → {target.name} -{dmg}")
         if target.hp <= 0:
             target.hp = 0
-            target.alive = False
             self.log.append(f"{target.name} 倒下了")
-        self._check_winner()
+        self.log = self.log[-5:]
+        act["hit_done"] = True
 
-    def _check_winner(self):
-        if any(u.alive for u in self.units if u.ally) and any(u.alive for u in self.units if not u.ally):
+    def _check_winner(self) -> str:
+        ally = any(u.hp > 0 for u in self.units if u.ally)
+        enemy = any(u.hp > 0 for u in self.units if not u.ally)
+        if ally and enemy:
+            return ""
+        return "我方胜利" if ally else "敌方胜利"
+
+    def _step_frame(self, now: float):
+        if self.fading:
+            self.fade_alpha -= 25
+            if self.fade_alpha <= 0:
+                self.fade_alpha = 0
+                for u in self.units:
+                    if u.hp <= 0:
+                        u.removed = True
+                self.fading = False
+                self.fade_alpha = 255
+                if self.pending_winner:
+                    self.winner = self.pending_winner
+                    self.log.append(self.winner)
+                    self.order = []
             return
-        self.winner = "我方胜利" if any(u.alive for u in self.units if u.ally) else "敌方胜利"
-        self.log.append(self.winner)
-        self.order = []
+        if self.action is not None:
+            act = self.action
+            act["t"] += 1
+            if not act["hit_done"] and act["t"] >= act["hit"]:
+                self._apply_hit(act, now)
+            if act["t"] >= act["cycle"]:
+                self.action = None
+                self.acting = None
+                winner = self._check_winner()
+                if any(u.hp <= 0 for u in self.units):
+                    self.fading = True
+                    self.fade_alpha = 255
+                    self.pending_winner = winner
+                elif winner:
+                    self.winner = winner
+                    self.log.append(winner)
+                    self.order = []
+            return
+        if self.winner:
+            return
+        if self.mode == 0:
+            if not self.order or self.order_idx >= len(self.order):
+                self._new_round()
+            while self.order_idx < len(self.order):
+                unit = self.order[self.order_idx]
+                self.order_idx += 1
+                if unit.hp > 0:
+                    self._start_action(unit, now)
+                    return
+            self._new_round()
+        else:
+            for u in self.units:
+                if u.hp > 0:
+                    u.progress += u.speed / 4.0
+            ready = [u for u in self.units if u.hp > 0 and u.progress > 1000]
+            if ready:
+                unit = max(ready, key=lambda u: u.progress)
+                unit.progress -= 1000
+                self._start_action(unit, now)
 
     def update_frame(self):
         eng = Engine.get_instance()
@@ -307,20 +356,24 @@ class BattleScene(Scene):
         for f in self.floaters:
             f[4] -= dt
         self.floaters = [f for f in self.floaters if f[4] > 0]
-        self.effects = [e for e in self.effects if now - e[3] < e[4]]
-        if self.mode == 0:
-            self._update_classic(now)
-        else:
-            self._update_semi(now, dt)
+        if self.paused:
+            return
+        self.frame_timer += dt * self.speed_mult
+        steps = 0
+        while self.frame_timer >= FRAME_MS and steps < 8:
+            self.frame_timer -= FRAME_MS
+            self._step_frame(now)
+            steps += 1
 
     # ---------------- drawing ----------------
-    def _sprite_pic(self, u: Unit, now: float) -> int:
-        count = self._frame_count(u.head)
-        frame = 0
-        if u.anim_start >= 0 and now - u.anim_start < u.anim_len:
-            frame = int((now - u.anim_start) / u.anim_len * count)
-            frame = max(0, min(count - 1, frame))
-        return count * u.facing + frame
+    def _idle_pic(self, u: Unit) -> int:
+        counts = self._frame_counts(u.head)
+        style = next((i for i, c in enumerate(counts) if c > 0), 0)
+        return counts[style] * u.facing
+
+    def _action_pic(self, u: Unit, act: dict) -> int:
+        frame = min(max(0, act["t"]), act["frames"] - 1)
+        return act["base"] + act["frames"] * u.facing + frame
 
     def draw(self):
         eng = Engine.get_instance()
@@ -331,18 +384,33 @@ class BattleScene(Scene):
         else:
             eng.fill_color((18, 22, 20, 255), 0, 0, WORLD_W, WORLD_H)
         tm = TextureManager.get_instance()
-        for eid, ex, ey, start, length, frames in self.effects:
-            frame = int(min(1.0, (now - start) / max(1.0, length)) * frames)
-            tm.render_texture(f"eft/eft{eid:03d}", min(frames - 1, frame), int(ex), int(ey))
+        act = self.action
         for u in sorted(self.units, key=lambda u: (u.cell[0] + u.cell[1])):
-            pic = self._sprite_pic(u, now)
-            if not u.alive:
+            if u.removed:
                 continue
+            if act is not None and act["actor"] is u:
+                pic = self._action_pic(u, act)
+                tx = act["target"].pos[0] - u.pos[0]
+                ty = act["target"].pos[1] - u.pos[1]
+                length = max(1.0, (tx * tx + ty * ty) ** 0.5)
+                near_hit = abs(act["t"] - act["hit"]) <= 3
+                lunge = 10 if near_hit else 0
+                px = int(u.pos[0] + tx / length * lunge)
+                py = int(u.pos[1] + ty / length * lunge)
+            else:
+                pic = self._idle_pic(u)
+                px, py = int(u.pos[0]), int(u.pos[1])
             color = (255, 255, 255, 255)
-            if u.hit_start >= 0 and now - u.hit_start < 160:
-                color = (255, 150, 150, 255)
-            tm.render_texture(f"fight/fight{u.head:03d}", pic, int(u.pos[0]), int(u.pos[1]),
-                              RenderInfo(c=color))
+            if now < u.hit_until:
+                color = (255, 120, 120, 255)
+            info = RenderInfo(c=color)
+            if u.hp <= 0 and self.fading:
+                info.alpha = max(0, self.fade_alpha)
+            tm.render_texture(f"fight/fight{u.head:03d}", pic, px, py, info)
+        if act is not None and act["t"] >= act["hit"]:
+            frame = min(act["eft_frames"] - 1, act["t"] - act["hit"])
+            tm.render_texture(f"eft/eft{act['eft']:03d}", frame,
+                              int(act["target"].pos[0]), int(act["target"].pos[1]))
         self.end_world()
 
         font = Font.get_instance()
@@ -354,7 +422,7 @@ class BattleScene(Scene):
             font.draw(self.banner, 30, eng.ui_w // 2 - 80, 20, (255, 240, 180, 255))
         self._draw_side_panels()
         for i, line in enumerate(self.log):
-            font.draw(line, 16, 24, eng.ui_h - 122 + i * 22, (220, 220, 200, 255))
+            font.draw(line, 16, 24, eng.ui_h - 150 + i * 22, (220, 220, 200, 255))
         for fx, fy, text, color, ttl in self.floaters:
             ux = int(fx * eng.ui_w / WORLD_W)
             uy = int((fy - (900 - ttl) * 0.03) * eng.ui_h / WORLD_H)
@@ -366,7 +434,7 @@ class BattleScene(Scene):
             font.draw("R 重新随机   M 切换模式   Esc 退出", 20, eng.ui_w // 2 - 190, 372,
                       (200, 220, 255, 255))
         else:
-            font.draw("M 切换模式   1/2/3 速度   R 随机重开   Space 暂停   Esc 退出", 16,
+            font.draw("M 切换模式   1/2/3 速度   R 随机重开   Space 暂停   F 单帧   Esc 退出", 16,
                       24, eng.ui_h - 22, (180, 220, 255, 255))
 
     def _draw_side_panels(self):
@@ -378,11 +446,9 @@ class BattleScene(Scene):
                 x, y = 16, 70 + [i for i in self.units if i.ally].index(u) * 112
             else:
                 x, y = eng.ui_w - 16 - 80, 70 + [i for i in self.units if not i.ally].index(u) * 112
-            alpha = 255 if u.alive else 90
+            alpha = 255 if u.hp > 0 else 70
             tm.render_texture("head", u.head, x, y, RenderInfo(alpha=alpha), 80, 80)
-            tx = x + 86 if u.ally else x - 10
-            if not u.ally:
-                tx = x - 170
+            tx = x + 86 if u.ally else x - 170
             tx = max(24, min(eng.ui_w - 200, tx))
             font.draw(f"{u.name}", 18, tx, y + 2, (230, 230, 230, alpha))
             ratio = max(0.0, u.hp / max(1, u.max_hp))
@@ -399,7 +465,7 @@ class BattleScene(Scene):
         w, h = eng.ui_w, eng.ui_h
         eng.fill_color((0, 0, 0, 150), 0, h - 92, w, 70)
         for u in self.units:
-            if not u.alive:
+            if u.hp <= 0 or u.removed:
                 continue
             x = 300 + int(u.progress / 2)
             TextureManager.get_instance().render_texture("head", u.head, x, h - 88,
@@ -424,3 +490,9 @@ class BattleScene(Scene):
             self.speed_mult = 4.0
         elif e.key == events.K_SPACE:
             self.paused = not self.paused
+        elif e.key == ord("f"):
+            self._step_frame(Engine.get_instance().get_ticks())
+        elif e.key == ord("g") and self.action is not None:
+            if not self.action["hit_done"]:
+                self._apply_hit(self.action, Engine.get_ticks())
+            self.action["t"] = self.action["cycle"] - 1
