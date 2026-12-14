@@ -37,7 +37,8 @@
 - [已完成] 粒子系统：`ParticleSystem/ParticleExample` 同构移植（numpy 状态、RAIN/FIRE/SNOW/EXPLOSION）
 - [已完成] 性能：瓦片烘焙、`blits` 批量绘制、纹理/九宫格/粒子 LUT 缓存、60 FPS 时钟
 - [已完成] 对照工具修正：`cap_win.py` 改用 `PrintWindow(PW_CLIENTONLY|RENDERFULLCONTENT)`，稳定抓客户区
-- [已完成] 主地图预览：解析 `earth/surface/building.002`，等距投影、图层顺序、建筑排序、逐格行走、碰撞、主角动画（`--map`，61 FPS）
+- [已完成] 主地图预览：解析 `earth/surface/building.002`，等距投影、图层顺序、建筑排序、逐格行走、碰撞、主角动画（`--map`，62 FPS）
+- [已完成] 存档只读：`kys/game/save.py` 直接解压 `save/N.zip` 并用 `sqlite3.deserialize` 读取，`--slot N` 从真实存档坐标启动
 - [已完成] 对照工具链：`tools/cap_win.py`（抓 C++ 窗口）、`tools/shotdiff.py`（像素差）、`tools/mcp_shot.py`（预留给新构建）
 - [已完成] 框架演示：`--demo` 展示瓦片、相机、精灵、粒子、九宫格面板、列表、按钮、调试 HUD
 
@@ -53,7 +54,7 @@
 | MIDI 音乐 | pygame-ce 的 SDL_mixer 在 Windows 可直接加载 MIDI，已放开限制 | 已完成 |
 | 输入注入 | `tools/cpp_probe.py` 的 PostMessage/鼠标事件无法稳定送入 C++ 窗口（焦点/raw input），暂作手工对照 | 后续 |
 | 繁简转换 | `cc/TSCharacters.txt` 编码未核验，当前测试字符为恒等映射 | M1.3 |
-| 存档 | SQLite 表结构尚未移植 | M1.4 |
+| 存档 | `save.py` 已能只读 `base/bag/role/item/magic/submap/shop`；写档与完整字段映射待做 | M1.4 |
 | 剧情 | Cifa 解释器尚未移植 | M1.5 |
 | 战斗 | 完全未开始 | M1.6 |
 | 自动化测试 | 目前只有截图对照，无 pytest | M1.1 起持续补 |
@@ -86,6 +87,13 @@ kys-py/
 6. **编码纪律**：所有文本文件 UTF-8（无 BOM）；禁止用 PowerShell `Get-Content/Set-Content` 往返含中文的文件（会按 GBK 解码导致乱码，本项目已踩过一次）。
 7. **性能预算**：1280×720 / 60 FPS；单帧瓦片绘制 <4 ms；文本缓存命中率 >95%。
 
+### 2.1 交互路径优先级（重要）
+
+- **G1 只保证一条路径：桌面键盘 + 鼠标。** 所有验收、golden 截图、通关测试都以这条路径为准。
+- 其他输入路径（手柄、虚拟摇杆、触屏、鼠标拖拽/滚轮、连续按住的方向键）**只保留接口占位或最小实现，优先级 P3**，不得阻塞主线。
+- 新增交互前先确认不破坏键鼠路径；验收清单不包含其他路径。
+- 需要多端/手柄时，按 M3.4 单独立项，不在 M1/M2 消耗工期。
+
 ---
 
 ## 3. 里程碑 M1：基本可玩（≥90%）
@@ -95,7 +103,7 @@ kys-py/
 ### M1.1 平台层补全与性能（6–8 人日）[进行中]
 
 已完成：粒子系统对齐、瓦片烘焙、`blits` 批量绘制、纹理/九宫格/粒子缓存、60 FPS 时钟、对照抓图修正、`--pointer` 输入注入、鼠标移动合并、MIDI/voice 音频、`tools/port_status.py`、加法混合模式、手柄接口占位、`tools/cpp_symbols.py`（23 枚举/73 常量基线）、pytest 6 项。
-剩余：虚拟摇杆、启动耗时、A* 与鼠标寻路。
+剩余（均为 P3，不阻塞）：虚拟摇杆、启动耗时、A* 与鼠标寻路（已完成）。
 
 | 任务 | 交付 |
 |---|---|
@@ -112,7 +120,7 @@ kys-py/
 
 ### M1.2 主地图 / 内景行走（8–12 人日）
 
-进度：`earth/surface/building.002` 解析、等距投影、建筑排序、主角图、逐格行走（66 ms/格、连续行走、八方向朝向）、水深/墙/建筑碰撞、鼠标点击 A* 寻路已可用（`--map`，63 FPS）；待做入口事件、`buildx/buildy`、`smap` 内景。
+进度：`earth/surface/building.002` 解析、等距投影、建筑排序、主角图、逐格行走（66 ms/格、连续行走、八方向朝向）、水深/墙/建筑碰撞、鼠标点击 A* 寻路、**读档启动（`--slot`，base 表）**已可用（`--map`，62 FPS）；待做入口事件、`buildx/buildy`、`smap` 内景。
 
 | 任务 | 交付 |
 |---|---|
@@ -296,7 +304,8 @@ kys-py/
 - [x] `MainScene` 走路状态机（按键延迟、连续行走、朝向、碰撞）
 - [x] `MainScene` 鼠标 A* 寻路
 - [ ] 入口/经过事件与 `smap` 内景切换
-- [ ] `Types.py` 全量 + `Save` SQLite 读档
+- [x] `Save` SQLite 只读（base/bag/role/item/magic/submap/shop），`--slot` 启动
+- [ ] `Types.py` 全量字段映射与写档
 - [x] pytest 骨架 + 第一批单测（6 项）
 - [x] MIDI 走 SDL_mixer 原生后端，并补 voice 通道
 - [ ] `theme.json` 增加 `groups` 示例与 `tools/scale_index.py`

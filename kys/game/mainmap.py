@@ -86,6 +86,8 @@ class MainMapScene(Scene):
         self.man_pic_0 = 2501
         self.man_pic_count = 7
         self.path: list[tuple[int, int]] = []
+        self.slot = -1
+        self.save = None
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -102,6 +104,23 @@ class MainMapScene(Scene):
         self.setup_world(max(1, w), max(1, h))
         self.walk_duration = 66.0
         self.last_ticks = Engine.get_ticks()
+        if self.slot >= 0:
+            self.load_save(self.slot)
+
+    def load_save(self, slot: int) -> bool:
+        from .save import Save
+
+        save = Save(GameUtil.PATH())
+        if not save.load(slot):
+            return False
+        self.save = save
+        self.man_x = save.base.MainMapX
+        self.man_y = save.base.MainMapY
+        self.towards = save.base.FaceTowards
+        if save.base.InSubMap >= 0:
+            print(f"[kys-py] save slot {slot} is inside submap {save.base.InSubMap}; "
+                  f"submap rendering is not implemented yet")
+        return True
 
     def can_walk(self, x: int, y: int) -> bool:
         if x < 0 or x >= MAINMAP_COORD_COUNT or y < 0 or y >= MAINMAP_COORD_COUNT:

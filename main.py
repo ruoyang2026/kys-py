@@ -32,6 +32,7 @@ def main(argv=None) -> int:
     parser.add_argument("--map", action="store_true")
     parser.add_argument("--tile-scale", type=int, default=0)
     parser.add_argument("--pos", default="")
+    parser.add_argument("--slot", type=int, default=-1)
     parser.add_argument("--shot", default="")
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--size", default="")
@@ -81,6 +82,8 @@ def main(argv=None) -> int:
         scene = MainMapScene()
         if args.tile_scale:
             scene.force_tile_scale = args.tile_scale
+        if args.slot >= 0:
+            scene.slot = args.slot
         if args.pos:
             x, y = (int(v) for v in args.pos.split(","))
             scene.man_x, scene.man_y = x, y
