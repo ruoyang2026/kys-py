@@ -17,7 +17,7 @@ if not defined PY (
     exit /b 1
 )
 
-%PY% main.py "%GAME%" --battle --battle-mode 0 --battle-map 5
+%PY% main.py "%GAME%" --classic --battle-map 5
 exit /b 0
 
 :try

@@ -37,6 +37,7 @@ def main(argv=None) -> int:
     parser.add_argument("--ui", action="store_true")
     parser.add_argument("--no-debug", action="store_true")
     parser.add_argument("--battle", action="store_true")
+    parser.add_argument("--classic", action="store_true")
     parser.add_argument("--battle-mode", type=int, default=-1)
     parser.add_argument("--battle-map", type=int, default=5)
     parser.add_argument("--battle-speed", type=float, default=1.0)
@@ -94,7 +95,11 @@ def main(argv=None) -> int:
         pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_ESCAPE,
                                              mod=0, unicode="\x1b", scancode=0))
 
-    if args.battle:
+    if args.classic:
+        from kys.game.classic import ClassicBattle
+
+        scene = ClassicBattle(args.battle_map)
+    elif args.battle:
         from kys.game.battle import BattleScene
 
         mode = args.battle_mode if args.battle_mode >= 0 else game.get_int("game", "battle_mode", 0)
