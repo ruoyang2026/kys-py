@@ -332,7 +332,7 @@ class BattleScene(Scene):
 
     def _step_frame(self, now: float):
         if self.fading:
-            self.fade_alpha -= 15
+            self.fade_alpha -= 10
             if self.fade_alpha <= 0:
                 self.fade_alpha = 0
                 for u in self.units:
@@ -489,18 +489,21 @@ class BattleScene(Scene):
         font = Font.get_instance()
         mode_name = "经典回合制" if self.mode == 0 else "半即时（进度条）"
         font.draw(f"{mode_name}   速度 x{self.speed_mult:g}", 20, 24, 14, (255, 230, 170, 255))
+        font.draw("时间线v2 · 手动/特效/死亡淡出", 18, eng.ui_w - 310, 14, (150, 255, 170, 255))
         if self.mode == 0:
             font.draw(f"第 {max(1, self.round_no)} 回合", 18, 24, 44, (220, 220, 220, 255))
         if now < self.banner_until:
             font.draw(self.banner, 30, eng.ui_w // 2 - 80, 20, (255, 240, 180, 255))
         self._draw_side_panels()
         if self.phase == "command" and self.pending is not None:
-            font.draw(f"我方 {self.pending.name}： [1] 攻击   [2] 武功   [3] 等待   [T] 自动", 24,
-                      340, 550, (255, 240, 160, 255))
+            eng.fill_color((0, 0, 0, 190), 250, 534, 780, 54)
+            font.draw(f"轮到我方 {self.pending.name}： [1] 攻击  [2] 武功  [3] 等待  [T] 自动",
+                      26, 280, 546, (255, 240, 160, 255))
         elif self.phase == "target" and self.targets:
             t = self.targets[self.target_idx % len(self.targets)]
-            font.draw(f"选择目标：{t.name}   ←→ 切换   Enter 确认   Esc 返回", 24,
-                      360, 550, (255, 240, 160, 255))
+            eng.fill_color((0, 0, 0, 190), 250, 534, 780, 54)
+            font.draw(f"选择目标：{t.name}   ←→ 切换   Enter 确认   Esc 返回",
+                      26, 330, 546, (255, 240, 160, 255))
         for i, line in enumerate(self.log):
             font.draw(line, 16, 24, eng.ui_h - 150 + i * 22, (220, 220, 200, 255))
         for fx, fy, text, color, ttl in self.floaters:
