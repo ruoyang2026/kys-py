@@ -444,6 +444,11 @@ class MainMapScene(Scene):
             self.open_ui()
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F1:
             self.debug = not self.debug
+        if e.type == events.EVENT_KEY_DOWN and e.key in (events.K_RETURN, events.K_SPACE) \
+                and not self.walking:
+            from .story import StoryManager
+
+            StoryManager.instance().on_main_interact(self)
         if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT:
             eng = Engine.get_instance()
             inside, ux, uy = eng.window_to_ui_space(e.x, e.y, False)

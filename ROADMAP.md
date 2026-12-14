@@ -184,7 +184,9 @@ kys-py/
 - S0：Schema、HostAPI、校验器、mock host。
 - S1：最小 VM（say/choice/set_flag/if_flag/jump/enter_submap/exit_submap/teleport/give_item/take_item/add_team/remove_team/wait/end）+ 对话/选项 UI + 触发器；跑通“主地图→70 号内景→对话→拿物品→返回”。
 
-**当前进度（S0/S1/S2 已完成）**：`framework/script.py`（VM，含 battle/open_shop 桩）、`game/script_host.py`（HostAPI + SayBox/ChoiceBox）、`game/story.py`（触发器 + flags/once 持久化到存档 `story.json`）、`data/triggers.json` 与 `data/scripts/base/intro_house.json`（含选项分支）、`tools/validate_content.py`、脚本/存档持久化测试。`--submap 70` 进入即触发对话与选项；S2 之后 flags 与一次性触发器随存档保存。
+**最小闭环已完成（标题→新游戏/读档→主地图→剧情点/交互→内景剧情→落盘→返回）**。
+
+**进度（S0/S1/S2）**：`framework/script.py`（VM，含 battle/open_shop 桩）、`game/script_host.py`（HostAPI + SayBox/ChoiceBox）、`game/story.py`（触发器 + flags/once 持久化到存档 `story.json`）、`data/triggers.json` 与 `data/scripts/base/intro_house.json`（含选项分支）、`tools/validate_content.py`、脚本/存档持久化测试。`--submap 70` 进入即触发对话与选项；S2 之后 flags 与一次性触发器随存档保存。
 - S2：flags 入存档、条件/变量、商店/战斗桩。
 - S3：AI 批量内容管线（Schema+范例+校验+headless 冒烟+golden 截图）。
 - S4：Cifa 兼容（优先 DLL+ctypes，其次纯 Python 移植 + 上游单测）。

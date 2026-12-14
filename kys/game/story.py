@@ -40,7 +40,8 @@ class StoryManager:
         if self.save is None:
             return
         self.save.story = {"flags": self.flags, "done": sorted(self.done)}
-        self.save.write(self.save.slot, story=self.save.story)
+        self.save.write(self.save.slot, base=self.save.base, bag=self.save.bag,
+                        story=self.save.story)
 
     def _load(self):
         self.loaded = True
@@ -89,6 +90,17 @@ class StoryManager:
         for trigger in self.triggers:
             area = trigger.get("map", {})
             if area.get("type") != "main":
+                continue
+            if [x, y] in trigger.get("cells", []):
+                self._fire(trigger)
+
+    def on_main_interact(self, main_scene):
+        x, y = main_scene.man_x, main_scene.man_y
+        for trigger in self.triggers:
+            area = trigger.get("map", {})
+            if area.get("type") != "main":
+                continue
+            if trigger.get("trigger") != "interact":
                 continue
             if [x, y] in trigger.get("cells", []):
                 self._fire(trigger)

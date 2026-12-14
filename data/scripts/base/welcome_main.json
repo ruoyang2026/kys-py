@@ -1,0 +1,9 @@
+{
+  "id": "base/welcome_main",
+  "version": 1,
+  "nodes": [
+    { "op": "say", "speaker": "", "text": "你回到了熟悉的主地图。按 Enter 可与脚下的地点互动。" },
+    { "op": "set_flag", "name": "welcome_main_done", "value": 1 },
+    { "op": "end" }
+  ]
+}

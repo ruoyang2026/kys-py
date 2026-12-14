@@ -4,10 +4,59 @@ from __future__ import annotations
 from ..core.config import GameUtil
 from ..core.engine import Engine
 from ..core.font import Font
-from ..framework.ui import Button, Menu
+from ..framework.ui import Button, Menu, InputBox, NinePatch
 from ..framework.node import RunNode
 from ..framework.particles import ParticleExample
 from ..core.textures import TextureManager
+from ..framework.node import RunNode
+from ..core import events
+import os
+
+
+class SlotSelect(RunNode):
+    def __init__(self):
+        super().__init__()
+        self.index = 1
+        self.result = -1
+        self.dark_ = 1
+        self.set_size(620, 520)
+
+    def _exists(self, slot: int) -> bool:
+        base = os.path.join(GameUtil.PATH(), "save")
+        archive = os.path.join(base, f"{slot}.zip")
+        db = os.path.join(base, f"{slot}.db")
+        return os.path.exists(archive) or (os.path.exists(db) and os.path.getsize(db) > 0)
+
+    def draw(self):
+        eng = Engine.get_instance()
+        self.set_position((eng.ui_w - self.w_) // 2, (eng.ui_h - self.h_) // 2)
+        NinePatch(TextureManager.get_instance().image("ui/panel"), 20).draw(
+            (self.x_, self.y_, self.w_, self.h_))
+        Font.get_instance().draw("读取进度", 28, self.x_ + 30, self.y_ + 24)
+        for slot in range(12):
+            row, col = slot % 6, slot // 6
+            x = self.x_ + 50 + col * 280
+            y = self.y_ + 90 + row * 56
+            if slot == self.index:
+                Engine.get_instance().fill_color((90, 70, 20, 180), x - 10, y - 8, 250, 48)
+            state = "有存档" if self._exists(slot) else "空"
+            Font.get_instance().draw(f"{slot:2d}    {state}", 24, x, y,
+                                     (255, 225, 150, 255) if slot == self.index else (230, 230, 230, 255))
+        Font.get_instance().draw("↑↓ 选择   Enter 读取   Esc 返回", 20,
+                                 self.x_ + 30, self.y_ + self.h_ - 40, (180, 220, 255, 255))
+
+    def deal_event(self, e):
+        if e.type != events.EVENT_KEY_DOWN:
+            return
+        if e.key == events.K_UP:
+            self.index = (self.index - 1) % 12
+        elif e.key == events.K_DOWN:
+            self.index = (self.index + 1) % 12
+        elif e.key in (events.K_RETURN, events.K_SPACE):
+            if self._exists(self.index):
+                self.exit_with_result(self.index)
+        elif e.key == events.K_ESCAPE:
+            self.exit_with_result(-1)
 
 
 class TitleScene(RunNode):
@@ -62,13 +111,23 @@ class TitleScene(RunNode):
             "title", texture_id, 0, self.get_title_texture_y(texture_id))
         Font.get_instance().draw(GameUtil.VERSION(), 28, 0, 0)
 
+    def start_game(self, slot: int):
+        from .mainmap import MainMapScene
+
+        scene = MainMapScene()
+        scene.slot = slot
+        scene.run()
+
     def deal_event(self, e):
         r = self.menu_.run()
         if r == 0:
-            print("[kys-py] new game is not implemented yet")
-            self.set_exit(True)
+            box = InputBox("請輸入姓名：", 12, "")
+            if box.run() >= 0:
+                self.start_game(0)
         elif r == 1:
-            print("[kys-py] load game is not implemented yet")
+            slot = SlotSelect().run()
+            if slot >= 0:
+                self.start_game(slot)
         elif r == 2:
             self.set_exit(True)
             Engine.get_instance().stop = True

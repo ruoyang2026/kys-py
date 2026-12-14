@@ -5,5 +5,19 @@
     "trigger": "enter",
     "once": true,
     "script": "base/intro_house"
+  },
+  {
+    "id": "base/welcome_main",
+    "map": { "type": "main", "cells": [[356, 235]] },
+    "trigger": "enter",
+    "once": true,
+    "script": "base/welcome_main"
+  },
+  {
+    "id": "base/rest_spot",
+    "map": { "type": "main", "cells": [[357, 235]] },
+    "trigger": "interact",
+    "once": false,
+    "script": "base/rest_spot"
   }
 ]
