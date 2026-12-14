@@ -97,3 +97,27 @@ def test_money_and_bag_write(tmp_path):
     again = Save(str(game))
     assert again.load(4)
     assert again.bag_count(174) == 900
+
+
+@pytest.mark.skipif(not os.path.exists(os.path.join(GAME, "save", "0.zip")),
+                    reason="no save data")
+def test_save_write_magic_submap_layers(tmp_path):
+    import shutil
+    from kys.game.save import Save
+
+    game = tmp_path / "game"
+    (game / "save").mkdir(parents=True)
+    shutil.copy(os.path.join(GAME, "save", "0.zip"), game / "save" / "0.zip")
+    save = Save(str(game))
+    assert save.load(0)
+    mag = save.magics[0]
+    key = list(mag.keys())[2]
+    old = int(mag.get(key) or 0)
+    mag[key] = old + 1
+    save.submap_layers[0][0][0] = 1234
+    assert save.write(6, magics=save.magics, submap_layers=save.submap_layers,
+                      submap_events=save.submap_events)
+    again = Save(str(game))
+    assert again.load(6)
+    assert int(again.magics[0][key]) == old + 1
+    assert int(again.submap_layers[0][0][0]) == 1234

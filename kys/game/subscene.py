@@ -171,6 +171,7 @@ class SubScene(Scene):
                 if px < -tw * 3 or py < -th * 6 or px > self.world_w + tw * 2 or py > self.world_h + th * 6:
                     continue
                 idx = ix + iy * SUBMAP_COORD
+                bh = int(self.layers[4][idx])
                 v = int(earth[idx]) // 2
                 if v > 0:
                     ent = tex(v)
@@ -183,9 +184,10 @@ class SubScene(Scene):
                         uappend((ix + iy, 0, ix, ent, px, py))
                 v = int(deco[idx]) // 2
                 if v > 0:
+                    dh = int(self.layers[5][idx])
                     ent = tex(v)
                     if ent and ent[0] is not None:
-                        uappend((ix + iy, 1, ix, ent, px, py))
+                        uappend((ix + iy, dh, ix, ent, px, py - dh * self.tile_scale))
         if ground:
             target.blits(ground, doreturn=False)
             eng.render_times += len(ground)

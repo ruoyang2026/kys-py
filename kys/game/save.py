@@ -271,7 +271,8 @@ class Save:
         return info
 
     def write(self, slot: int, base: BaseInfo | None = None, bag=None, roles=None,
-              shops=None) -> bool:
+              shops=None, items=None, magics=None, submaps=None,
+              submap_layers=None, submap_events=None) -> bool:
         conn = self.conn
         if conn is None:
             return False
@@ -315,6 +316,22 @@ class Save:
                         values = list(shop["items"]) + list(shop["total"]) + list(shop["price"])
                         conn.execute(f"update shop set {sets} where rowid=?",
                                      tuple(values[:len(cols)]) + (rid,))
+            for table, rows in (("item", items), ("magic", magics), ("submap", submaps)):
+                if rows is None:
+                    continue
+                cur = conn.execute(f"select * from {table} limit 1")
+                cols = [d[0] for d in cur.description]
+                rowids = [r[0] for r in conn.execute(f"select rowid from {table} order by rowid")]
+                if not cols or not rowids:
+                    continue
+                sets = ",".join(f'"{c}"=?' for c in cols)
+                for rid, row in zip(rowids, rows):
+                    if isinstance(row, dict):
+                        values = [row.get(c, 0) for c in cols]
+                    else:
+                        values = list(row)[:len(cols)]
+                    conn.execute(f"update {table} set {sets} where rowid=?",
+                                 tuple(values) + (rid,))
             conn.commit()
             data = conn.serialize()
         except sqlite3.Error:
@@ -330,6 +347,11 @@ class Save:
                 entries = {n: z.read(n) for n in z.namelist()}
         dbname = next((n for n in entries if n.lower().endswith(".db")), f"{slot}.db")
         entries[dbname] = data
+        if submap_layers is not None:
+            entries["s1.grp"] = b"".join(
+                layer.tobytes() for sub in submap_layers for layer in sub)
+        if submap_events is not None:
+            entries["d1.grp"] = b"".join(arr.tobytes() for arr in submap_events)
         os.makedirs(self.dir, exist_ok=True)
         tmp = archive + ".tmp"
         try:
