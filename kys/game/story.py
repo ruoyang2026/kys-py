@@ -72,15 +72,51 @@ class StoryManager:
             return True
         return False
 
-    def _fire(self, trigger: dict, sub_scene=None):
+    def _fire(self, trigger: dict, sub_scene=None) -> bool:
         if os.environ.get("KYS_NO_STORY"):
-            return
+            return False
         key = trigger.get("id", "")
         if trigger.get("once", False) and key in self.done:
-            return
-        if self.run_script(trigger.get("script", ""), sub_scene) and trigger.get("once", False):
+            return False
+        ran = self.run_script(trigger.get("script", ""), sub_scene)
+        if ran and trigger.get("once", False):
             self.done.add(key)
         self._persist()
+        return bool(ran)
+
+    def on_submap_event(self, sub_scene, kind: str, event_id: int,
+                        event_slot: int, x: int, y: int,
+                        item_id: int = -1) -> bool:
+        if os.environ.get("KYS_NO_STORY"):
+            return False
+        if sub_scene is None:
+            return False
+        submap_id = int(getattr(sub_scene, "info", {}).get("ID", -1))
+        for trigger in self.triggers:
+            area = trigger.get("map", {})
+            if area.get("type") != "submap" or int(area.get("id", -1)) != submap_id:
+                continue
+            trigger_kind = trigger.get("trigger", "enter")
+            if trigger_kind not in (kind, "event"):
+                continue
+            if "event_id" in trigger and int(trigger.get("event_id", -1)) != int(event_id):
+                continue
+            if "slot" in trigger and int(trigger.get("slot", -1)) != int(event_slot):
+                continue
+            if "cell" in trigger and list(trigger.get("cell", [])) != [x, y]:
+                continue
+            if "cells" in trigger and [x, y] not in trigger.get("cells", []):
+                continue
+            if kind == "use_item" and "item" in trigger:
+                if int(trigger.get("item", -1)) != int(item_id):
+                    continue
+            if self._fire(trigger, sub_scene):
+                return True
+        for script_id in (f"base/event_{event_id}", f"event_{event_id}", str(event_id)):
+            if self.run_script(script_id, sub_scene):
+                self._persist()
+                return True
+        return False
 
     def on_submap_enter(self, sub_scene):
         submap_id = int(sub_scene.info.get("ID", -1))

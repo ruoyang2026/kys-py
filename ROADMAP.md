@@ -117,10 +117,10 @@ kys-py/
 | 层 | 内容 | 数据 | 表现 | 交互 | 当前 |
 |---|---|---|---|---|---|
 | 1 场景 | 地图/图层/入口/出口 | 已读 | 已渲染 | 入口已接 | 完成 |
-| 2 NPC/物件 | 子场景事件层（位置、图、动画帧、碰撞、事件号） | 已读 | **未渲染** | **未接** | 缺（M1.2.5） |
-| 3 交互 | 朝向、同格/朝向格、Enter、经过触发 | 已读 | — | 主地图剧情点已通；NPC 未接 | 部分 |
-| 4 剧本 | 对话、选项、任务、奖励 | 已有 VM | 对话 UI 已通 | 未绑定 NPC | 部分 |
-| 5 系统 | 战斗、商店、经济 | 已读 | 桩 | 桩 | 后续 |
+| 2 NPC/物件 | 子场景事件层（位置、图、动画帧、碰撞、事件号） | 已读 | **已渲染（深度/动画/护盾无关）** | `Event1/2/3` 已接派发 | 基础完成（M1.2.5） |
+| 3 交互 | 朝向、同格/朝向格、Enter、到达触发、物品 API | 已读 | — | 主地图剧情点已通；NPC Enter/到达已通，Event2 API 已留 | 部分 |
+| 4 剧本 | 对话、选项、任务、奖励 | 已有 VM | 对话 UI 已通 | 可按 Event ID/触发器绑定；内容仍少 | 部分 |
+| 5 系统 | 战斗、商店、经济 | 已读 | 战斗已接；商店脚本入口未接 | 战斗 Host 已接；商店脚本仍占位 | 战斗完成/商店后续 |
 
 补充规则：
 
@@ -236,7 +236,7 @@ kys/game/battle/
 
 ### M1.2 主地图 / 内景行走（8–12 人日）
 
-进度：`earth/surface/building.002` 解析、等距投影、建筑排序、主角图、逐格行走（66 ms/格、连续行走、八方向朝向）、水深/墙/建筑碰撞、鼠标点击 A* 寻路、读档启动（`--slot`）、`s1/d1.grp` 内景图层与事件、`smap` 内景渲染（`--submap`）、主地图入口检测与内景出口返回均已可用（`--map` 62 FPS，内景 54–59 FPS）；待做经过事件、`buildx/buildy`；**NPC 表现与交互不在本项，见 M1.2.5**；内景高度偏移尝试后回退（需要按 C++ 的 h<=2 分支逐行复刻）。
+进度：`earth/surface/building.002` 解析、等距投影、建筑排序、主角图、逐格行走（66 ms/格、连续行走、八方向朝向）、水深/墙/建筑碰撞、鼠标点击 A* 寻路、读档启动（`--slot`）、`s1/d1.grp` 内景图层与事件、`smap` 内景渲染（`--submap`）、主地图入口检测与内景出口返回均已可用（`--map` 62 FPS，内景 54–59 FPS）；NPC 渲染/碰撞/交互见 M1.2.5（已完成基础层）；待做主地图经过事件、`buildx/buildy`；内景高度偏移尝试后回退（需要按 C++ 的 h<=2 分支逐行复刻）。
 
 | 任务 | 交付 |
 |---|---|
@@ -247,11 +247,11 @@ kys/game/battle/
 | 触发 | 到达/入口/经过事件、场景切换、相机跟随与边界 |
 | 验收 | 牛家村→客栈→内景自由行走；4 个地图 checkpoint 达标 |
 
-### M1.2.5 NPC 呈现与交互（3–4 人日）[未开始]
+### M1.2.5 NPC 呈现与交互（3–4 人日）[基础完成]
 
 > 补课项：M1.2 只做了“地图能走、入口能进”，NPC 表现与交互当时被隐含在“事件层”里，没有拆出来。按 2.3 的顺序，先补“看得见”，再补“点得到”。
 
-进度：事件数据已解析（位置、`CurrentPic/BeginPic/EndPic/PicDelay`、`CannotWalk`、事件号），**未绘制、未交互**，所以现在进内景看不到 NPC。
+进度：已实现独立 `kys/game/npc.py`（`NpcStore/NpcRenderer/NpcInteraction`）并接入 `subscene.py`：事件层读取、`CurrentPic/2` 渲染、`BeginPic<EndPic` 动画推进、建筑/主角/NPC/装饰深度排序、`CannotWalk` 碰撞、Enter 触发 `Event1`、到达触发 `Event3`、物品触发 `Event2` API，以及 `StoryManager.on_submap_event`（支持触发器匹配与按事件 ID 查找既有脚本；不新增 Cifa 内容）。无事件字段的纯展示 NPC 可正常渲染。待做：Cifa HostAPI 的 `npc_*` 命令与子场景 UI 使用物品回传 `Event2` 的完整入口。
 
 **原版机制（不破坏，直接沿用）**
 
@@ -493,8 +493,9 @@ ew_quest → validate → smoke → golden(shotdiff) → 人工 diff 四道闸�
 - [x] `MainScene` 走路状态机（按键延迟、连续行走、朝向、碰撞）
 - [x] `MainScene` 鼠标 A* 寻路
 - [x] 入口与 `smap` 内景切换（出口返回已通；经过事件待做）
-- [ ] `M1.2.5` NPC 渲染（事件层 `CurrentPic/BeginPic/EndPic/PicDelay`、深度排序）
-- [ ] `M1.2.5` NPC 交互（Enter 触发 `Event1`、经过触发 `Event2/3`）
+- [x] `M1.2.5` NPC 渲染（事件层 `CurrentPic/BeginPic/EndPic/PicDelay`、深度排序、动画）
+- [x] `M1.2.5` NPC 交互（Enter 触发 `Event1`、物品 `Event2` API、到达触发 `Event3`；与渲染分离）
+- [ ] `M1.2.5` Cifa `npc_*` HostAPI 与子场景 UI 物品回传 `Event2` 入口（本次不注入 Cifa 内容）
 - [x] `Save` SQLite 只读（base/bag/role/item/magic/submap/shop），`--slot` 启动
 - [ ] `Types.py` 全量字段映射与写档
 - [x] pytest 骨架 + 第一批单测（6 项）

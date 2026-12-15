@@ -1,4 +1,4 @@
-"""Ported from src/SubScene.cpp (simplified: 6 layers, walking, exits)."""
+"""Ported from src/SubScene.cpp (6 layers, walking, NPCs, exits)."""
 from __future__ import annotations
 
 import pygame
@@ -11,6 +11,7 @@ from ..core.textures import TextureManager
 from ..framework.scene import Scene
 from .mainmap import KEY_TO_DIR, TILE_H_0, TILE_W_0, TOWARDS_LEFT_DOWN, \
     TOWARDS_LEFT_UP, TOWARDS_RIGHT_DOWN, TOWARDS_RIGHT_UP
+from .npc import NpcInteraction, NpcRenderer, NpcStore
 
 SUBMAP_COORD = 64
 
@@ -41,6 +42,11 @@ class SubScene(Scene):
         self.man_pic_count = 7
         self.layers = save.submap_layers[submap_index]
         self.tex_tab = [None] * 4096
+        self.npc_tex_cache: dict[tuple, tuple] = {}
+        self.npcs = NpcStore(save, submap_index)
+        self.npc_renderer = NpcRenderer(self.npcs)
+        self.npc_interaction = NpcInteraction(self.npcs, self._dispatch_npc_event)
+        self.npc_anim_timer = 0.0
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -53,6 +59,8 @@ class SubScene(Scene):
         self.walk_duration = [0.0, 33.0, 66.0, 150.0][mode if 0 <= mode < 4 else 2]
         self.setup_world(max(1, w), max(1, h))
         self.last_ticks = Engine.get_ticks()
+        self.npcs.init_animations()
+        self.npc_anim_timer = 0.0
         from .story import StoryManager
 
         StoryManager.instance().on_submap_enter(self)
@@ -61,15 +69,14 @@ class SubScene(Scene):
         if not (0 <= x < SUBMAP_COORD and 0 <= y < SUBMAP_COORD):
             return None
         idx = int(self.layers[3][x + y * SUBMAP_COORD])
-        if idx <= 0:
+        if idx < 0:
             return None
         return self.save.submap_event(self.submap_index, idx)
 
     def can_walk(self, x: int, y: int) -> bool:
         if not (0 <= x < SUBMAP_COORD and 0 <= y < SUBMAP_COORD):
             return False
-        ev = self._event_at(x, y)
-        if ev is not None and int(ev[0]) != 0:
+        if self.npcs.is_blocked_at(x, y):
             return False
         if int(self.layers[1][x + y * SUBMAP_COORD]) // 2 > 0:
             return False
@@ -92,7 +99,7 @@ class SubScene(Scene):
         if self.walk_duration <= 0:
             self.man_x, self.man_y = nx, ny
             self.step = self.step % 6 + 1
-            self._check_exit()
+            self._arrive()
             return True
         self.walk_from = (self.man_x, self.man_y)
         self.walk_to = (nx, ny)
@@ -110,6 +117,10 @@ class SubScene(Scene):
                 return True
         return False
 
+    def _arrive(self) -> bool:
+        self.npc_interaction.check_pass(self.man_x, self.man_y)
+        return self._check_exit()
+
     def handle_frame_start(self) -> bool:
         if not self.walking or self.walk_duration <= 0:
             return False
@@ -121,7 +132,7 @@ class SubScene(Scene):
         self.walking = False
         self.walk_progress = 0.0
         self.step = self.step % 6 + 1
-        self._check_exit()
+        self._arrive()
         return True
 
     def update_frame(self):
@@ -130,6 +141,10 @@ class SubScene(Scene):
         dt = min(100.0, now - self.last_ticks)
         self.last_ticks = now
         self.fps = 1000.0 / dt if dt > 0 else 0.0
+        self.npc_anim_timer += dt
+        while self.npc_anim_timer >= 200.0:
+            self.npc_anim_timer -= 200.0
+            self.npcs.update_animations()
         if self.walking:
             return
         keys = pygame.key.get_pressed()
@@ -140,20 +155,63 @@ class SubScene(Scene):
         else:
             self.step = 0
 
+    def _dispatch_npc_event(self, kind: str, event_id: int, npc,
+                            item_id: int = -1) -> bool:
+        from .story import StoryManager
+
+        return StoryManager.instance().on_submap_event(
+            self, kind, event_id, npc.slot, npc.x, npc.y, item_id)
+
+    def use_item_on_facing(self, item_id: int) -> bool:
+        return self.npc_interaction.check_item(
+            self.man_x, self.man_y, self.towards, item_id)
+
     def _tex(self, value: int):
-        ent = self.tex_tab[value] if value < len(self.tex_tab) else None
+        if 0 <= value < len(self.tex_tab):
+            ent = self.tex_tab[value]
+        else:
+            ent = None
         if ent is None:
             tex = TextureManager.get_instance().get_texture("smap", value)
             if tex is None:
-                self.tex_tab[value] = (None, 0, 0)
+                if 0 <= value < len(self.tex_tab):
+                    self.tex_tab[value] = (None, 0, 0)
                 return None
             tex.load()
             if tex.tex[0] is None:
-                self.tex_tab[value] = (None, 0, 0)
+                if 0 <= value < len(self.tex_tab):
+                    self.tex_tab[value] = (None, 0, 0)
                 return None
             ent = (tex.tex[0].surf, int(tex.logical_dx), int(tex.logical_dy))
-            self.tex_tab[value] = ent
+            if 0 <= value < len(self.tex_tab):
+                self.tex_tab[value] = ent
         return ent
+
+    def _tex_group(self, group: str, value: int):
+        if group == "smap":
+            return self._tex(value)
+        key = (group, value)
+        ent = self.npc_tex_cache.get(key)
+        if ent is not None:
+            return ent
+        tex = TextureManager.get_instance().get_texture(group, value)
+        if tex is None:
+            self.npc_tex_cache[key] = (None, 0, 0)
+            return None
+        tex.load()
+        if tex.tex[0] is None:
+            self.npc_tex_cache[key] = (None, 0, 0)
+            return None
+        ent = (tex.tex[0].surf, int(tex.logical_dx), int(tex.logical_dy))
+        self.npc_tex_cache[key] = ent
+        return ent
+
+    def _building_height(self, x: int, y: int) -> int:
+        if not (0 <= x < SUBMAP_COORD and 0 <= y < SUBMAP_COORD):
+            return 0
+        if self.layers is None or len(self.layers) <= 4:
+            return 0
+        return int(self.layers[4][x + y * SUBMAP_COORD])
 
     def draw(self):
         eng = Engine.get_instance()
@@ -174,6 +232,7 @@ class SubScene(Scene):
         earth = self.layers[0]
         building = self.layers[1]
         deco = self.layers[2]
+        rate = self.tile_scale
         for s in range(-vs, vs + 18):
             half = int(s / 2)
             for i in range(-vw, vw + 1):
@@ -183,10 +242,11 @@ class SubScene(Scene):
                     continue
                 px = (ix - self.man_x - (iy - self.man_y)) * tw + cx + off_x
                 py = (ix - self.man_x + iy - self.man_y) * th + cy + off_y
-                if px < -tw * 3 or py < -th * 6 or px > self.world_w + tw * 2 or py > self.world_h + th * 6:
+                if px < -tw * 3 or py < -th * 6 or py > self.world_w + tw * 2 or py > self.world_h + th * 6:
                     continue
                 idx = ix + iy * SUBMAP_COORD
-                bh = int(self.layers[4][idx])
+                h = self._building_height(ix, iy) * rate
+                tile_depth = (ix + iy) * 1024 + ix
                 v = int(earth[idx]) // 2
                 if v > 0:
                     ent = tex(v)
@@ -196,24 +256,41 @@ class SubScene(Scene):
                 if v > 0:
                     ent = tex(v)
                     if ent and ent[0] is not None:
-                        uappend((ix + iy, 0, ix, ent, px, py))
+                        uappend(((tile_depth, 0, ix), ent, px, py - h))
+                npc = self.npc_renderer.visible_at(ix, iy)
+                if npc is not None:
+                    target_info = self.npc_renderer.texture_for(npc)
+                    if target_info is not None:
+                        ent = self._tex_group(target_info[0], target_info[1])
+                        if ent and ent[0] is not None:
+                            uappend(((tile_depth, 2, ix), ent, px, py - h))
                 v = int(deco[idx]) // 2
                 if v > 0:
                     dh = int(self.layers[5][idx])
                     ent = tex(v)
                     if ent and ent[0] is not None:
-                        uappend((ix + iy, dh, ix, ent, px, py - dh * self.tile_scale))
+                        uappend(((tile_depth, 3, ix), ent, px, py - dh * rate))
         if ground:
             target.blits(ground, doreturn=False)
             eng.render_times += len(ground)
-        upper.sort(key=lambda b: (b[0], b[1], b[2]))
-        for _, _, _, ent, px, py in upper:
-            eng.render_texture(ent[0], px - ent[1], py - ent[2])
 
         man_pic = self.man_pic_0 + self.towards * self.man_pic_count + self.step
         man = self._tex(man_pic)
         if man and man[0] is not None:
-            eng.render_texture(man[0], cx - man[1], cy - man[2])
+            if self.walking:
+                vx = self.man_x + (self.walk_to[0] - self.man_x) * self.walk_progress
+                vy = self.man_y + (self.walk_to[1] - self.man_y) * self.walk_progress
+                man_h = (self._building_height(*self.walk_from) * (1.0 - self.walk_progress)
+                         + self._building_height(*self.walk_to) * self.walk_progress)
+            else:
+                vx, vy = self.man_x, self.man_y
+                man_h = self._building_height(self.man_x, self.man_y)
+            man_depth = (vx + vy) * 1024 + vx
+            man_y = cy - int(round(man_h * rate))
+            uappend(((man_depth, 1, 0), man, cx, man_y))
+        upper.sort(key=lambda b: b[0])
+        for _, ent, px, py in upper:
+            eng.render_texture(ent[0], px - ent[1], py - ent[2])
         self.end_world()
 
         if self.debug:
@@ -227,3 +304,8 @@ class SubScene(Scene):
             self.exit_with_result(-1)
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F1:
             self.debug = not self.debug
+        if (e.type == events.EVENT_KEY_DOWN
+                and e.key in (events.K_RETURN, events.K_SPACE)
+                and not self.walking):
+            if self.npc_interaction.check_enter(self.man_x, self.man_y, self.towards):
+                self.step = 0
