@@ -177,6 +177,7 @@
 - [x] 将原版运行素材复制到 `assets/game/`：`resource/`(566 文件)、`font/`(2)、`cc/`(4)、`config/`(1)、`list/`(2)、`music/`(24)、`sound/`(78)、`voice/`(243)、`save/`(11)、`script/` lua(2)
 - [x] `main.py` 默认 `game_dir=assets/game`，`run.bat`/`battle.bat` 默认使用仓库内 `assets\game`；外部 `game_dir` 仅作为显式覆盖参数
 - [x] 测试默认素材目录改为仓库内 `assets/game`；`pytest 130 passed`，`main.py --shot` 标题/主地图无外部目录启动验证通过
+- [x] 新增 `PY_DIFFERENCES.md`：登记已批准的 Python 平台定制、触发点一致性检查表，以及所有尚未达标/禁止以简易实现结案的 API 差异（getkey/draw*/showmessage/menu/对话/动画/镜头/音频/RNG/50e 等）；ROADMAP 第 11 节加入差异登记规则
 
 ## 第三轮验证
 

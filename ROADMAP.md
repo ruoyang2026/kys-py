@@ -566,3 +566,4 @@ mods/<mod>/         # 与 data 同构，按顺序覆盖
 6. **剧情数据与素材独立（不依赖原版目录）**：`data/triggers.json`、`data/scripts/`、随仓库提交的 `data/script/event-cifa/*.cifa`（994 个原版 Cifa 脚本）与 `data/resource/talkutf8.txt` 都是数据；运行素材统一置于仓库内 `assets/game/`（`resource/`、`font/`、`cc/`、`config/`、`list/`、`music/`、`sound/`、`voice/`、`save/`、`script/` 后的 lua 文件），`main.py`/`run.bat`/`battle.bat` 默认 `game_dir=assets/game`，外部原版目录仅作为可选显式覆盖；禁止在默认运行路径中依赖外部游戏目录。
 7. **不暂缓的与暂缓的**：当前只支持回合制 + 半即时；Hades/Sekiro/RTS/Paper 与 Cifa 全量旧指令可后续专项补，但当前剧情实际使用的 Cifa 语法和 HostAPI 必须逐步覆盖并纳入差分测试。
 8. **验证方式**：每个阶段先做语法静态扫描 → mock host 脚本执行 → Python 无头流程 trace → 与 C++ probe/原版对比；新增脚本 API 必须有宿主调用/状态 diff 测试。
+9. **差异登记**：C++ 逻辑与触发点必须一致；允许的 Python 平台定制（帧循环/渲染/音频后端等）及尚未完成的差异统一记录在仓库根目录 `PY_DIFFERENCES.md`，禁止用“简易实现/占位”冒充完成；新增定制必须同步更新该文件。
