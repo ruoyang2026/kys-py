@@ -20,7 +20,7 @@ from kys.game.subscene import SubScene
 from kys.game.types import RoleState
 from kys.game.ui import ConfigPanel, ShopPanel, StatusPanel
 
-GAME = os.environ.get("KYS_GAME", r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+GAME = os.environ.get("KYS_GAME", os.path.join(ROOT, "assets", "game"))
 HAS_SAVE = os.path.exists(os.path.join(GAME, "save", "0.zip"))
 
 

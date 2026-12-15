@@ -26,7 +26,9 @@ def parse_size(text: str):
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="kys-py framework")
-    parser.add_argument("game_dir", nargs="?", default=r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+    local_game = os.path.join(ROOT, "assets", "game")
+    parser.add_argument("game_dir", nargs="?",
+                        default=os.environ.get("KYS_GAME_DIR", local_game))
     parser.add_argument("--theme", default="")
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--map", action="store_true")
@@ -53,15 +55,16 @@ def main(argv=None) -> int:
     parser.add_argument("--pointer", default="")
     args = parser.parse_args(argv)
 
-    game = GameUtil.init(args.game_dir)
+    game = GameUtil.init(os.path.abspath(args.game_dir))
     from kys.game.rules import Rules
 
     Rules.load(game)
     from kys.game.save import Save
 
     Save.MONEY_ITEM_ID = Rules.get().money_item_id
+    game_dir = os.path.abspath(args.game_dir)
     theme_path = args.theme or os.path.join(ROOT, "assets", "default", "theme.json")
-    theme = Theme(theme_path if os.path.exists(theme_path) else None, args.game_dir)
+    theme = Theme(theme_path if os.path.exists(theme_path) else None, game_dir)
 
     if args.size:
         ui_w, ui_h = parse_size(args.size)
@@ -84,7 +87,7 @@ def main(argv=None) -> int:
     font.set_simplified(game.get_int("game", "simplified_chinese", 1))
 
     audio = Audio.get_instance()
-    audio.init(theme, args.game_dir)
+    audio.init(theme, os.path.abspath(args.game_dir))
     audio.set_volume(game.get_int("music", "volume", 50))
     audio.set_volume_wav(game.get_int("music", "volumewav", 50))
 

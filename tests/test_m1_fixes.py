@@ -25,7 +25,7 @@ from kys.game.types import (
     use_item,
 )
 
-GAME = os.environ.get("KYS_GAME", r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+GAME = os.environ.get("KYS_GAME", os.path.join(ROOT, "assets", "game"))
 
 
 def _role(**kwargs):

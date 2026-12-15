@@ -172,6 +172,12 @@
 - [x] `StoryManager.find_event_cifa()` 优先读取仓库内 `data/script/event-cifa`，找不到时回退游戏目录；`script_host._talk_lines_load()` 同样优先仓库内资源
 - [x] `tests/test_cifa_story_data.py` 改为优先对仓库内 994 个脚本做全量 dry-run
 
+## 独立项目素材入库
+
+- [x] 将原版运行素材复制到 `assets/game/`：`resource/`(566 文件)、`font/`(2)、`cc/`(4)、`config/`(1)、`list/`(2)、`music/`(24)、`sound/`(78)、`voice/`(243)、`save/`(11)、`script/` lua(2)
+- [x] `main.py` 默认 `game_dir=assets/game`，`run.bat`/`battle.bat` 默认使用仓库内 `assets\game`；外部 `game_dir` 仅作为显式覆盖参数
+- [x] 测试默认素材目录改为仓库内 `assets/game`；`pytest 130 passed`，`main.py --shot` 标题/主地图无外部目录启动验证通过
+
 ## 第三轮验证
 
 - `python -m pytest -q`：118 passed

@@ -11,7 +11,7 @@ sys.path.insert(0, ROOT)
 from kys.framework.script import OPS
 
 DATA = os.path.join(ROOT, "data")
-GAME = os.environ.get("KYS_GAME", r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+GAME = os.environ.get("KYS_GAME", os.path.join(ROOT, "assets", "game"))
 
 
 def main():

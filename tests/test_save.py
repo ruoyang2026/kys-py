@@ -8,7 +8,7 @@ sys.path.insert(0, ROOT)
 
 from kys.game.save import Save
 
-GAME = os.environ.get("KYS_GAME", r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+GAME = os.environ.get("KYS_GAME", os.path.join(ROOT, "assets", "game"))
 
 
 @pytest.mark.skipif(not os.path.exists(os.path.join(GAME, "save", "0.zip")),
