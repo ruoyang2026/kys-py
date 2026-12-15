@@ -65,6 +65,48 @@ def test_all_original_cifa_scripts_dry_run():
         os.environ.pop("KYS_SCRIPT_HEADLESS", None)
 
 
+def test_legacy_kdef_vm_instruction_and_branch_encoding():
+    from kys.game.event_kdef import run_event
+
+    class Host:
+        def __init__(self, battle=True):
+            self.calls = []
+            self.battle = battle
+            self._cifa_force_exit_flag = False
+
+        def call_function(self, name, args):
+            self.calls.append((name, list(args)))
+            if name == "askbattle":
+                return 1 if self.battle else 0
+            if name == "trybattle":
+                return 1 if self.battle else 0
+            if name == "forceexit":
+                self._cifa_force_exit_flag = True
+            return 0
+
+    # [haveItemBool? no] askBattle: true -> addItem(7,1), false -> addItem(5,2)
+    code = [5, 5, 0, 2, 5, 2, -1, 0, 2, 7, 1, -1]
+    host_t = Host(True)
+    run_event(host_t, code)
+    assert ("additem", [7, 1]) in host_t.calls
+    assert ("additem", [5, 2]) not in host_t.calls
+    host_f = Host(False)
+    run_event(host_f, code)
+    assert ("additem", [5, 2]) in host_f.calls
+    assert ("additem", [7, 1]) not in host_f.calls
+
+    # tryBattle dedicated layout: [6, battle, win_delta, lose_delta, get_exp]
+    code2 = [6, 9, 0, 4, 1, 2, 5, 2, -1, 2, 7, 1, -1]
+    # win_delta=0 -> target 5; lose_delta=4 -> target 9
+    host2 = Host(False)
+    run_event(host2, code2)
+    assert ("trybattle", [9, 1]) in host2.calls
+    assert ("additem", [7, 1]) in host2.calls
+    host3 = Host(True)
+    run_event(host3, code2)
+    assert ("additem", [5, 2]) in host3.calls
+
+
 def test_talkbox_wrap_paging_and_cifa_talk_context():
     from kys.game.script_host import GameScriptHost, TalkBox
 

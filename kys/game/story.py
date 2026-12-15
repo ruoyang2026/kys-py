@@ -20,6 +20,7 @@ class StoryManager:
         self.triggers: list = []
         self.done: set = set()
         self.loaded = False
+        self._kdef_events = None
 
     @classmethod
     def instance(cls) -> "StoryManager":
@@ -181,7 +182,33 @@ class StoryManager:
             if self.run_cifa_file(path, sub_scene, ctx):
                 self._persist()
                 return True
+        if self.save is not None and self.run_kdef_event(event_id, sub_scene, {
+            "current_submap_id": submap_id,
+            "current_event_index": int(event_slot),
+            "current_event_x": int(x),
+            "current_event_y": int(y),
+            "current_item_id": int(item_id),
+        }):
+            self._persist()
+            return True
         return False
+
+    def run_kdef_event(self, event_id: int, sub_scene=None, context: dict | None = None) -> bool:
+        try:
+            from ..core.config import GameUtil
+            from .event_kdef import load_kdef, run_event
+
+            if self._kdef_events is None:
+                self._kdef_events = load_kdef(GameUtil.PATH())
+            if not (0 <= int(event_id) < len(self._kdef_events)):
+                return False
+            code = self._kdef_events[int(event_id)]
+            if not code:
+                return False
+            host = self._host(sub_scene, context)
+            return bool(run_event(host, code, int(event_id)))
+        except Exception:
+            return False
 
     def call_leave_event(self, role_id: int) -> bool:
         if os.environ.get("KYS_NO_STORY"):

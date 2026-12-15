@@ -155,7 +155,8 @@
 - [x] 阶段 2：`Talk/newTalk/oldTalk` 接入 `TalkBox`（`Talk.cpp` 40 半宽换行、每页 4 行、上下位置、头像左右/隐藏样式、语音 ID、分页确认）
 - [x] 阶段 2：`LightScene/DarkScene` 接入场景淡入淡出（11 步 alpha clamp(i*25)），headless 下跳过
 - [x] 阶段 3：补齐 `callevent/getshop/setshop/runsql/drawrect/drawstring/drawlength/showmessage/menu/subMapViewFromTo/delay/drawmainimage/drawheadimage/askSoftStar` 等 HostAPI；`playAnimation/play2Amination/play3Amination` 支持交互逐帧、headless 收敛到终态；`SubScene.force_man_pic` 接入；`autosave` 更新当前场景坐标
-- [ ] 后续阶段：`Event.cpp` 64 条旧指令 VM（原版数据当前无 `kdef.grp/idx`，只保留 Cifa 主路径）、转场音效/动画时序像素级核对、C++ probe 差分执行
+- [x] 阶段 4：新增 `kys/game/event_kdef.py` 旧版 kdef 指令 VM（int16 指令序列、bool 双分支偏移、tryBattle 专用编码、checkHave5Item/50e 分支、常用 OPS 表）；`StoryManager` 在 Cifa 缺失时回退 kdef；原版当前资源无 `kdef.grp/idx`，已用合成指令测试覆盖
+- [ ] 后续阶段：转场音效/动画时序像素级核对、C++ probe 差分执行（当前环境无 C++ 工具链）
 - [ ] 暂缓：Hades/Sekiro/RTS/Paper 战斗模式
 
 ## 第五轮验证
