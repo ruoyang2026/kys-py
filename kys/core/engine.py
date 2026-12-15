@@ -43,6 +43,8 @@ class Engine:
         self.shot_done = False
         self.stop = False
         self.title = ""
+        self.texture_top_left_highlight = True
+        self._light_cache: dict[tuple, tuple] = {}
 
     @classmethod
     def get_instance(cls) -> "Engine":
@@ -57,6 +59,13 @@ class Engine:
         self.inited = True
         self.set_ui_size(ui_w, ui_h)
         self.title = title
+        try:
+            from .config import GameUtil
+
+            self.texture_top_left_highlight = GameUtil.get_instance().get_int(
+                "game", "texture_top_left_highlight", 1) != 0
+        except Exception:
+            self.texture_top_left_highlight = True
         if os.name == "nt":
             try:
                 import ctypes
@@ -289,13 +298,139 @@ class Engine:
         target.blit(out, dst.topleft, special_flags=flags)
         self.render_times += 1
 
+    @staticmethod
+    def _surface_from_rgb(rgb, alpha=None) -> pygame.Surface:
+        import numpy as np
+
+        h, w = rgb.shape[0], rgb.shape[1]
+        surf = pygame.Surface((w, h), pygame.SRCALPHA if alpha is not None else 0)
+        try:
+            px = pygame.surfarray.pixels3d(surf)
+            px[:, :, :] = np.clip(rgb, 0, 255).astype(np.uint8).transpose(1, 0, 2)
+            del px
+            if alpha is not None:
+                pa = pygame.surfarray.pixels_alpha(surf)
+                pa[:, :] = np.clip(alpha, 0, 255).astype(np.uint8).T
+                del pa
+        except Exception:
+            surf.fill((0, 0, 0))
+        return surf
+
+    @staticmethod
+    def _interp_vertex_colors(colors, w: int, h: int):
+        import numpy as np
+
+        u = np.broadcast_to(np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :], (h, w))
+        v = np.broadcast_to(np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None], (h, w))
+        cs = []
+        for i in range(4):
+            if i < len(colors):
+                c = colors[i]
+                cs.append(np.array((c[0], c[1], c[2],
+                                    c[3] if len(c) > 3 else 255), dtype=np.float32))
+            else:
+                cs.append(np.array((255, 255, 255, 255), dtype=np.float32))
+        top = u >= v
+        wtl = np.where(top, 1.0 - u, 1.0 - v)
+        wtr = np.where(top, u - v, 0.0)
+        wbr = np.where(top, v, u)
+        wbl = np.where(top, 0.0, v - u)
+        return (wtl[..., None] * cs[0] + wtr[..., None] * cs[1]
+                + wbr[..., None] * cs[2] + wbl[..., None] * cs[3])
+
+    def _light_layers(self, surf: pygame.Surface, colors, brightness_v, w: int, h: int,
+                      alpha_scale: float):
+        import numpy as np
+
+        key = (id(surf), int(w), int(h), tuple(tuple(int(round(v)) for v in c[:4]) for c in colors[:4]),
+               tuple(round(float(x), 4) for x in (brightness_v or [])[:4]),
+               bool(self.texture_top_left_highlight), round(alpha_scale, 4))
+        cached = self._light_cache.get(key)
+        if cached is not None:
+            return cached
+        src = surf
+        if src.get_size() != (w, h):
+            src = pygame.transform.smoothscale(src, (w, h))
+        arr3 = pygame.surfarray.pixels3d(src)
+        rgb = np.transpose(np.array(arr3, dtype=np.float32), (1, 0, 2))
+        del arr3
+        if src.get_flags() & pygame.SRCALPHA:
+            al = pygame.surfarray.pixels_alpha(src)
+            alpha = np.transpose(np.array(al, dtype=np.float32))
+            del al
+        else:
+            alpha = np.full((h, w), 255.0, dtype=np.float32)
+        interp = self._interp_vertex_colors(colors, w, h)
+        crgb = interp[..., :3] / 255.0
+        ca = interp[..., 3] / 255.0
+        base_rgb = rgb * crgb
+        base_alpha = alpha * ca * float(alpha_scale)
+        base_surf = self._surface_from_rgb(base_rgb, base_alpha)
+        add_layers = []
+        if brightness_v:
+            b = [0.0, 0.0, 0.0, 0.0]
+            for i in range(4):
+                if i < len(brightness_v):
+                    b[i] = max(0.0, float(brightness_v[i]))
+            if not self.texture_top_left_highlight:
+                b[0] = 0.0
+            max_b = max(b)
+            full = int(max_b)
+            remain = max_b - full
+            passes = [float(p) for p in range(full)]
+            if remain > 0.0:
+                passes.append(float(full))
+            for pass_base in passes:
+                ks = []
+                for i in range(4):
+                    k = max(0.0, min(1.0, b[i] - pass_base))
+                    ks.append((255.0 * k, 255.0 * k, 255.0 * k, 255.0))
+                kinterp = self._interp_vertex_colors(ks, w, h)
+                k = kinterp[..., 0] / 255.0
+                add_rgb = rgb * k[..., None] * (alpha[..., None] / 255.0) * float(alpha_scale)
+                add_layers.append(self._surface_from_rgb(add_rgb, None))
+        out = (base_surf, add_layers)
+        if len(self._light_cache) > 512:
+            self._light_cache.clear()
+        self._light_cache[key] = out
+        return out
+
     def render_texture_light(self, t, rect0, rect1, colors, brightness_v=None, angle: float = 0):
         if not colors:
             self.render_texture(t, *rect1)
             return
-        c = colors[0]
-        self.set_color(t, (c[0], c[1], c[2], c[3] if len(c) > 3 else 255))
-        self.render_texture(t, *rect1)
+        if t is None:
+            return
+        if isinstance(t, Tex):
+            surf = t.surf
+            alpha_scale = max(0.0, min(1.0, t.alpha / 255.0))
+        else:
+            surf = t
+            alpha_scale = 1.0
+        x, y, w, h = rect1
+        if w is None or w < 0:
+            w = surf.get_width()
+        if h is None or h < 0:
+            h = surf.get_height()
+        w, h = max(1, int(w)), max(1, int(h))
+        source = surf
+        if rect0 is not None:
+            rx, ry, rw, rh = rect0
+            source = surf.subsurface(pygame.Rect(int(rx), int(ry),
+                                                 max(1, int(rw)), max(1, int(rh)))).copy()
+        base, adds = self._light_layers(source, colors, brightness_v, w, h, alpha_scale)
+        target = self.target if self.target is not None else self.window
+        if angle:
+            base = pygame.transform.rotate(base, -angle)
+            adds = [pygame.transform.rotate(a, -angle) for a in adds]
+            dest = base.get_rect(center=(int(x) + w // 2, int(y) + h // 2))
+        else:
+            dest = (int(x), int(y))
+        target.blit(base, dest)
+        self.render_times += 1
+        for add in adds:
+            target.blit(add, dest, special_flags=pygame.BLEND_RGB_ADD)
+            self.render_times += 1
 
     def fill_color(self, color, x, y, w, h, blend: int = 1):
         from . import uirenderer

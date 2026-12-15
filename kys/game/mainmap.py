@@ -314,6 +314,13 @@ class MainMapScene(Scene):
             self.step = self.step % 6 + 1
             self._check_entrance()
             return True
+        try:
+            from ..core.trace import record
+
+            record("mainmap.walk", fx=self.man_x, fy=self.man_y, tx=nx, ty=ny,
+                   towards=towards)
+        except Exception:
+            pass
         self.walk_from = (self.man_x, self.man_y)
         self.walk_to = (nx, ny)
         self.walk_started = Engine.get_ticks()
@@ -383,6 +390,13 @@ class MainMapScene(Scene):
             sub = SubScene(self.save, i)
             sub.man_x = int(info.get("EntranceX", 32) or 32)
             sub.man_y = int(info.get("EntranceY", 32) or 32)
+            try:
+                from ..core.trace import record
+
+                record("mainmap.enter_submap", submap_id=int(info.get("ID", -1)),
+                       index=i, x=int(sub.man_x), y=int(sub.man_y))
+            except Exception:
+                pass
             sub.run()
             self._after_subscene(sub, ret)
             return True
@@ -547,8 +561,14 @@ class MainMapScene(Scene):
             target.blits(items, doreturn=False)
             eng.render_times += len(items)
         buildings.sort(key=lambda b: b[0])
+        white4 = [(255, 255, 255, 255)] * 4
+        map_brightness = [1.0, 0.0, 0.0, 0.0]
         for _, ent, px, py in buildings:
-            eng.render_texture(ent[0], px - ent[1], py - ent[2])
+            surf = ent[0]
+            eng.render_texture_light(surf, None,
+                                     (int(px - ent[1]), int(py - ent[2]),
+                                      surf.get_width(), surf.get_height()),
+                                     white4, map_brightness)
 
         if self.is_water(self.man_x, self.man_y):
             man_pic = (self.ship_pic_0 + self.towards * self.ship_pic_count
@@ -562,12 +582,16 @@ class MainMapScene(Scene):
             man_pic = self.man_pic_0 + self.towards * self.man_pic_count
         man = self._tex(man_pic)
         if man and man[0] is not None:
-            eng.render_texture(man[0], cx - man[1], cy - man[2])
-        from .daynight import DayNightSystem, apply_ambient_and_lantern
+            surf = man[0]
+            eng.render_texture_light(surf, None,
+                                     (int(cx - man[1]), int(cy - man[2]),
+                                      surf.get_width(), surf.get_height()),
+                                     white4, map_brightness)
+        from .daynight import DayNightSystem, apply_lantern_scene
 
         lighting = DayNightSystem.get_instance().get_lighting()
-        apply_ambient_and_lantern(target, lighting["ambient"],
-                                  (cx, cy - th * 3), self.tile_w * 8)
+        apply_lantern_scene(target, lighting["ambient"],
+                            (cx, cy - th * 3), self.tile_w * 8, self.tile_w)
         if self.clouds is not None:
             self.clouds.draw(target, self.man_x, self.man_y, tw, th, cx, cy,
                              TextureManager.get_instance())

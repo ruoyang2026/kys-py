@@ -140,6 +140,14 @@ class SubScene(Scene):
             self.step = self.step % 6 + 1
             self._arrive()
             return True
+        try:
+            from ..core.trace import record
+
+            record("subscene.walk", map_id=int(self.info.get("ID", -1)),
+                   fx=self.man_x, fy=self.man_y, tx=nx, ty=ny,
+                   towards=towards)
+        except Exception:
+            pass
         self.walk_from = (self.man_x, self.man_y)
         self.walk_to = (nx, ny)
         self.walk_started = Engine.get_ticks()
@@ -331,8 +339,64 @@ class SubScene(Scene):
             return 0
         return int(self.layers[4][x + y * SUBMAP_COORD])
 
+    def _wall_at(self, x: int, y: int) -> bool:
+        from .mainmap import is_wall_tile
+
+        if self.is_out_line(x, y):
+            return False
+        v = int(self.layers[1][x + y * SUBMAP_COORD]) // 2
+        return is_wall_tile(v)
+
+    def wall_lantern_colors(self, surf, dx: float, dy: float, x: int, y: int,
+                            position, lamp, along_x: bool, ambient,
+                            man_x: float, man_y: float):
+        """Port of Scene::wallLanternColors (4 corner vertex colors, TL/TR/BR/BL)."""
+        import math
+
+        def lround(value):
+            return int(math.floor(float(value) + 0.5))
+
+        left = float(position[0] - dx)
+        top = float(position[1] - dy)
+        w = float(surf.get_width())
+        h = float(surf.get_height())
+        corners = ((left, top), (left + w, top),
+                   (left + w, top + h), (left, top + h))
+        tw = float(self.tile_w)
+        colors = []
+        for cx, cy in corners:
+            along = (cx - position[0]) / tw
+            ddx = float(man_x) - x
+            ddy = float(man_y) - y
+            if along_x:
+                ddx -= along
+            else:
+                ddy += along
+            distance = math.hypot(ddx, ddy)
+            facing = 0.0
+            if distance > 0:
+                facing = max(0.0, min(1.0, (ddy if along_x else ddx) / distance))
+            t = 1.0 - math.hypot(cx - lamp[0], cy - lamp[1]) / (tw * 8.0)
+            t = max(0.0, min(1.0, t))
+            light = t * t * (3.0 - 2.0 * t)
+
+            def channel(base, warm):
+                added = (max(int(base), warm) - int(base)) * light
+                total = int(base) + added
+                if total == 0:
+                    return 255
+                val = lround(255.0 * (int(base) + added * facing) / total)
+                return max(0, min(255, val))
+
+            colors.append((channel(ambient[0], 255), channel(ambient[1], 239),
+                           channel(ambient[2], 208), 255))
+        return colors
+
     def draw(self):
         eng = Engine.get_instance()
+        from .daynight import DayNightSystem, apply_lantern_scene
+        from .mainmap import is_wall_tile
+
         self.begin_world()
         eng.fill_color((0, 0, 0, 255), 0, 0, -1, -1)
         cx = self.world_w // 2
@@ -351,6 +415,28 @@ class SubScene(Scene):
         building = self.layers[1]
         deco = self.layers[2]
         rate = self.tile_scale
+        lighting = DayNightSystem.get_instance().get_lighting()
+        ambient = tuple(lighting["ambient"])[:3]
+        white_color = (255, 255, 255, 255)
+        light_colors = [white_color] * 4
+        brightness = [0.5, 0.0, 0.0, 0.0]
+        progress = self.walk_progress if self.walking else 0.0
+        visual_x = self.man_x + ((self.walk_to[0] - self.man_x) * progress
+                                 if self.walking else 0.0)
+        visual_y = self.man_y + ((self.walk_to[1] - self.man_y) * progress
+                                 if self.walking else 0.0)
+        man_height = self._building_height(self.man_x, self.man_y)
+        if self.walking:
+            man_height += (self._building_height(*self.walk_to) - man_height) * progress
+        lamp = (cx, cy - int(round(man_height * rate)) - th * 3)
+
+        def add_upper(sortkey, ent, px, py, colors, bri):
+            if not ent or ent[0] is None:
+                return
+            surf = ent[0]
+            uappend((sortkey, surf, int(round(px - ent[1])), int(round(py - ent[2])),
+                     surf.get_width(), surf.get_height(), colors, bri))
+
         for s in range(-vs, vs + 18):
             half = int(s / 2)
             for i in range(-vw, vw + 1):
@@ -360,7 +446,8 @@ class SubScene(Scene):
                     continue
                 px = (ix - self.man_x - (iy - self.man_y)) * tw + cx + off_x
                 py = (ix - self.man_x + iy - self.man_y) * th + cy + off_y
-                if px < -tw * 3 or py < -th * 6 or py > self.world_w + tw * 2 or py > self.world_h + th * 6:
+                if px < -tw * 3 or py < -th * 6 or py > self.world_w + tw * 2 \
+                        or py > self.world_h + th * 6:
                     continue
                 idx = ix + iy * SUBMAP_COORD
                 h = self._building_height(ix, iy) * rate
@@ -374,20 +461,32 @@ class SubScene(Scene):
                 if v > 0:
                     ent = tex(v)
                     if ent and ent[0] is not None:
-                        uappend(((tile_depth, 0, ix), ent, px, py - h))
+                        bcolors = light_colors
+                        bbri = brightness
+                        if is_wall_tile(v):
+                            bx = int(self._wall_at(ix - 1, iy)) + int(self._wall_at(ix + 1, iy))
+                            by = int(self._wall_at(ix, iy - 1)) + int(self._wall_at(ix, iy + 1))
+                            x_direction = bx >= by
+                            if bx == by:
+                                x_direction = not ((1410 <= v <= 1436) or (1816 <= v <= 1849))
+                            bcolors = self.wall_lantern_colors(
+                                ent[0], ent[1], ent[2], ix, iy, (px, py - h),
+                                lamp, x_direction, ambient, visual_x, visual_y)
+                            bbri = []
+                        add_upper((tile_depth, 0, ix), ent, px, py - h, bcolors, bbri)
                 npc = self.npc_renderer.visible_at(ix, iy)
                 if npc is not None:
                     target_info = self.npc_renderer.texture_for(npc)
                     if target_info is not None:
                         ent = self._tex_group(target_info[0], target_info[1])
-                        if ent and ent[0] is not None:
-                            uappend(((tile_depth, 2, ix), ent, px, py - h))
+                        add_upper((tile_depth, 2, ix), ent, px, py - h,
+                                  light_colors, brightness)
                 v = int(deco[idx]) // 2
                 if v > 0:
                     dh = int(self.layers[5][idx])
                     ent = tex(v)
-                    if ent and ent[0] is not None:
-                        uappend(((tile_depth, 3, ix), ent, px, py - dh * rate))
+                    add_upper((tile_depth, 3, ix), ent, px, py - dh * rate,
+                              light_colors, brightness)
         if ground:
             target.blits(ground, doreturn=False)
             eng.render_times += len(ground)
@@ -396,26 +495,15 @@ class SubScene(Scene):
         man = self._tex(man_pic)
         if man and man[0] is not None:
             if self.walking:
-                vx = self.man_x + (self.walk_to[0] - self.man_x) * self.walk_progress
-                vy = self.man_y + (self.walk_to[1] - self.man_y) * self.walk_progress
-                man_h = (self._building_height(*self.walk_from) * (1.0 - self.walk_progress)
-                         + self._building_height(*self.walk_to) * self.walk_progress)
+                man_depth = (visual_x + visual_y) * 1024 + visual_x
             else:
-                vx, vy = self.man_x, self.man_y
-                man_h = self._building_height(self.man_x, self.man_y)
-            man_depth = (vx + vy) * 1024 + vx
-            man_y = cy - int(round(man_h * rate))
-            uappend(((man_depth, 1, 0), man, cx, man_y))
-        upper.sort(key=lambda b: b[0])
-        for _, ent, px, py in upper:
-            eng.render_texture(ent[0], px - ent[1], py - ent[2])
-        from .daynight import DayNightSystem, apply_ambient_and_lantern
-
-        lighting = DayNightSystem.get_instance().get_lighting()
-        man_height = self._building_height(self.man_x, self.man_y)
-        apply_ambient_and_lantern(target, lighting["ambient"],
-                                  (cx, cy - int(man_height * rate) - th * 3),
-                                  self.tile_w * 8)
+                man_depth = (self.man_x + self.man_y) * 1024 + self.man_x
+            add_upper((man_depth, 1, 0), man, cx, cy - int(round(man_height * rate)),
+                      light_colors, brightness)
+        upper.sort(key=lambda item: item[0])
+        for _, surf, dx, dy, w, h, colors, bri in upper:
+            eng.render_texture_light(surf, None, (dx, dy, w, h), colors, bri)
+        apply_lantern_scene(target, ambient, lamp, self.tile_w * 8, self.tile_w)
         self.end_world()
 
         if self.debug:

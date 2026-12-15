@@ -350,3 +350,81 @@ def test_keyconfig_and_daynight_cpp_semantics():
     assert all(c >= 254 for c in lit["ambient"])
     night = day.get_lighting(0.0)
     assert night["ambient"][0] < 150 and night["star_alpha"] > 0.5
+
+
+def test_ui_overlay_head_selection_and_item_try_role():
+    from kys.game.ui import UIOverlay
+
+    selected = []
+    overlay = object.__new__(UIOverlay)
+    overlay.save = SimpleNamespace(base=SimpleNamespace(Team=[1, 2, -1, -1, -1, -1]))
+    overlay.tab = 0
+    overlay.focus = 0
+    overlay.head_slot = 0
+    overlay.system_sub = None
+    overlay.system_sub_kind = None
+    overlay.save_panel = None
+    overlay.config_panel = None
+    overlay.status_panel = SimpleNamespace(
+        selected_role_id=None,
+        set_selected_role=lambda rid: selected.append(rid),
+        _role_id=lambda: 2)
+    overlay.item_panel = SimpleNamespace(try_role_id=None)
+    assert overlay._team_slots() == [0, 1]
+    overlay._select_head(1)
+    assert overlay.head_slot == 1 and selected[-1] == 2
+    overlay._switch_tab(1)
+    assert overlay.tab == 1
+    overlay._update_try_role(30, 70)
+    assert overlay.item_panel.try_role_id == 1
+    overlay._update_try_role(30, 500)
+    assert overlay.item_panel.try_role_id is None
+
+
+def test_wall_lantern_colors_four_corners_match_cpp_formula():
+    import math
+    import pygame
+    from kys.game.subscene import SubScene
+
+    scene = object.__new__(SubScene)
+    scene.tile_w = 18
+    surf = pygame.Surface((36, 18), pygame.SRCALPHA)
+    ambient = (100, 116, 150)
+    lamp = (50.0, 40.0)
+    position = (40.0, 30.0)
+    colors = scene.wall_lantern_colors(surf, 0.0, 0.0, 10, 10, position, lamp,
+                                       True, ambient, 11.0, 12.0)
+    assert len(colors) == 4
+    corners = ((40.0, 30.0), (76.0, 30.0), (76.0, 48.0), (40.0, 48.0))
+    for (cx, cy), got in zip(corners, colors):
+        along = (cx - position[0]) / 18.0
+        dx = 11.0 - 10 - along
+        dy = 12.0 - 10
+        dist = math.hypot(dx, dy)
+        facing = max(0.0, min(1.0, dy / dist)) if dist > 0 else 0.0
+        t = max(0.0, min(1.0, 1.0 - math.hypot(cx - lamp[0], cy - lamp[1]) / (18.0 * 8.0)))
+        light = t * t * (3.0 - 2.0 * t)
+        expect = []
+        for base, warm in zip(ambient, (255, 239, 208)):
+            added = (max(base, warm) - base) * light
+            total = base + added
+            val = 255 if total == 0 else int(math.floor(
+                255.0 * (base + added * facing) / total + 0.5))
+            expect.append(max(0, min(255, val)))
+        assert got[:3] == tuple(expect)
+        assert got[3] == 255
+
+
+def test_engine_vertex_color_triangle_interpolation():
+    import importlib.util
+    if importlib.util.find_spec("numpy") is None:
+        return
+    from kys.core.engine import Engine
+
+    colors = [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255),
+              (255, 255, 255, 255)]
+    out = Engine._interp_vertex_colors(colors, 2, 2)
+    assert tuple(int(v) for v in out[0, 0, :3]) == (255, 0, 0)
+    assert tuple(int(v) for v in out[0, 1, :3]) == (0, 255, 0)
+    assert tuple(int(v) for v in out[1, 1, :3]) == (0, 0, 255)
+    assert tuple(int(v) for v in out[1, 0, :3]) == (255, 255, 255)

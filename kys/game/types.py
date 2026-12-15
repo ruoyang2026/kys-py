@@ -341,6 +341,12 @@ def can_finished_item(role, item) -> bool:
 def use_item(role, item, values: dict | None = None) -> None:
     if item is None:
         return
+    try:
+        from ..core.trace import record, snapshot_role
+
+        record("types.use_item", role_before=snapshot_role(role), item_id=int(item.ID))
+    except Exception:
+        pass
     role.PhysicalPower += item.AddPhysicalPower
     role.HP += item.AddHP
     role.MaxHP += item.AddMaxHP
@@ -371,11 +377,23 @@ def use_item(role, item, values: dict | None = None) -> None:
         learn_magic(role, item.MagicID)
         role.ExpForItem -= need_item_exp
     limit(role, values)
+    try:
+        from ..core.trace import record, snapshot_role
+
+        record("types.use_item.result", role_after=snapshot_role(role))
+    except Exception:
+        pass
 
 
 def equip(role, item, get_role=None, get_item=None) -> None:
     if item is None:
         return
+    try:
+        from ..core.trace import record, snapshot_role
+
+        record("types.equip", role_before=snapshot_role(role), item_id=int(item.ID))
+    except Exception:
+        pass
     r0 = get_role(item.User) if get_role is not None and item.User >= 0 else None
     book = get_item(role.PracticeItem) if get_item is not None and role.PracticeItem >= 0 else None
     equip0 = get_item(role.Equip0) if get_item is not None and role.Equip0 >= 0 else None
@@ -402,6 +420,14 @@ def equip(role, item, get_role=None, get_item=None) -> None:
             role.Equip1 = item.ID
             if r0 is not None:
                 r0.Equip1 = -1
+    try:
+        from ..core.trace import record, snapshot_role
+
+        record("types.equip.result", role_after=snapshot_role(role),
+               practice_item=int(role.PracticeItem),
+               equip0=int(role.Equip0), equip1=int(role.Equip1))
+    except Exception:
+        pass
 
 
 def medicine(actor, target, values: dict | None = None) -> int:
@@ -467,6 +493,13 @@ def can_level_up(role, values: dict | None = None, level_up_list=None) -> bool:
 def level_up(role, rng=None, values: dict | None = None, level_up_list=None) -> None:
     if values is None:
         values = max_values()
+    try:
+        from ..core.trace import record, snapshot_role
+
+        record("types.level_up", role_before=snapshot_role(role),
+               level_up_list=list(level_up_list) if level_up_list else None)
+    except Exception:
+        pass
     rng = rng or _DefaultRandom()
     data = _level_up_values(values, level_up_list)
     role.Exp -= data[role.Level - 1]
@@ -490,3 +523,9 @@ def level_up(role, rng=None, values: dict | None = None, level_up_list=None) -> 
         if value > limit_value:
             setattr(role, attr, value + 1 + rng.rand_int(max_inc))
     limit(role, values)
+    try:
+        from ..core.trace import record, snapshot_role
+
+        record("types.level_up.result", role_after=snapshot_role(role))
+    except Exception:
+        pass

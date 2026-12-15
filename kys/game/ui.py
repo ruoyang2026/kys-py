@@ -100,14 +100,27 @@ class StatusPanel(UIPanel):
         self.submenu_data = []
         self.message = ""
         self.show_random_properties = False
+        self.selected_role_id = None
 
     def _member_ids(self):
         return [int(t) for t in self.save.base.Team if int(t) >= 0]
+
+    def set_selected_role(self, role_id):
+        members = self._member_ids()
+        if role_id is None or int(role_id) not in members:
+            self.selected_role_id = None
+            return
+        self.selected_role_id = int(role_id)
+        self.index = members.index(int(role_id))
 
     def _role_id(self):
         members = self._member_ids()
         if not members:
             return None
+        selected = getattr(self, "selected_role_id", None)
+        if selected in members:
+            return selected
+        self.selected_role_id = None
         self.index %= len(members)
         return members[self.index]
 
@@ -485,10 +498,12 @@ class StatusPanel(UIPanel):
             return False
         members = self._member_ids()
         if key in (events.K_LEFT, events.K_PAGEUP, ord("q")) and len(members) > 1:
+            self.selected_role_id = None
             self.index = (self.index - 1) % len(members)
             self.menu_index = 0
             return True
         if key in (events.K_RIGHT, events.K_PAGEDOWN, ord("e")) and len(members) > 1:
+            self.selected_role_id = None
             self.index = (self.index + 1) % len(members)
             self.menu_index = 0
             return True
@@ -745,10 +760,10 @@ class ItemPanel(UIPanel):
         super().__init__(save, "物品")
         self.slot = slot
         self.role_id = role_id
-        self.x = 140
-        self.y = 20
-        self.w = 1000
-        self.h = 690
+        self.x = 300
+        self.y = 0
+        self.w = 960
+        self.h = 710
         self.focus = 0
         self.active_child = 0
         self.leftup_index = 0
@@ -768,6 +783,7 @@ class ItemPanel(UIPanel):
         self.drag_moved = False
         self.dropped_item_id = None
         self.clear_current_item_after_drag_ok = False
+        self.try_role_id = None
         self._check_current_item()
 
     def get_item_detail_type(self, item) -> int:
@@ -937,6 +953,15 @@ class ItemPanel(UIPanel):
         if item_type == 4:
             return
         if item_type in (1, 2, 3):
+            try_role_id = getattr(self, "try_role_id", None)
+            if try_role_id is not None:
+                from . import types
+
+                role = self.save.role_state(try_role_id)
+                if role is not None and types.can_use_item(
+                        role, self.current_state or item):
+                    self._apply_to_role(try_role_id)
+                return
             if self.role_id is not None:
                 if self._apply_to_role(self.role_id):
                     self.used_item_id = int(item.ID)
@@ -1297,9 +1322,10 @@ class TeamPanel(UIPanel):
 
 
 class SavePanel(UIPanel):
-    def __init__(self, save):
+    def __init__(self, save, mode: int = 0):
         super().__init__(save, "存档")
-        self.index = 0
+        self.mode = int(mode)
+        self.index = 1 if self.mode in (0, 1) else 0
 
     def _exists(self, slot: int) -> bool:
         return os.path.exists(self.save.slot_archive(slot)) or \
@@ -1309,12 +1335,20 @@ class SavePanel(UIPanel):
     def _label(self, slot: int) -> str:
         return "自动" if slot == 11 else f"{slot:02d}"
 
+    def _slot_range(self):
+        if self.mode == 1:
+            return 1, 10
+        return 1, 11
+
     def draw(self):
         self.draw_bg()
         import time
 
-        for slot in range(12):
-            row, col = slot % 4, slot // 4
+        lo, hi = self._slot_range()
+        count = hi - lo + 1
+        for n in range(count):
+            slot = lo + n
+            row, col = n % 4, n // 4
             x = self.x + 40 + col * 210
             y = self.y + 90 + row * 64
             if slot == self.index:
@@ -1326,31 +1360,34 @@ class SavePanel(UIPanel):
             if stamp and os.path.getsize(stamp) > 0:
                 state = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(stamp)))
             Font.get_instance().draw(f"存档{self._label(slot)}  {state}", 20, x, y)
-        Font.get_instance().draw("Enter 读取   S 写入(00-10)   ↑↓←→ 选择   Esc 返回", 20,
+        hint = ("Enter 读取 / Esc 返回" if self.mode == 0
+                else "Enter 写入 / Esc 返回")
+        Font.get_instance().draw(f"{hint}   ↑↓←→ 选择", 20,
                                  self.x + 30, self.y + self.h - 36, (180, 220, 255, 255))
 
     def handle_key(self, key: int) -> bool:
+        lo, hi = self._slot_range()
+        count = hi - lo + 1
+        pos = max(0, min(count - 1, self.index - lo))
         if key == events.K_UP:
-            self.index = (self.index - 4) % 12
-            return True
-        if key == events.K_DOWN:
-            self.index = (self.index + 4) % 12
-            return True
-        if key == events.K_LEFT:
-            self.index = (self.index - 1) % 12
-            return True
-        if key == events.K_RIGHT:
-            self.index = (self.index + 1) % 12
-            return True
-        if key in (events.K_RETURN, events.K_SPACE):
-            if self._exists(self.index):
+            pos = (pos - 4) % count
+        elif key == events.K_DOWN:
+            pos = (pos + 4) % count
+        elif key == events.K_LEFT:
+            pos = (pos - 1) % count
+        elif key == events.K_RIGHT:
+            pos = (pos + 1) % count
+        elif key in (events.K_RETURN, events.K_SPACE):
+            if self.mode == 1:
+                self.save.arrange_bag()
+                self.result = 100 + self.index
+            elif self._exists(self.index):
                 self.result = self.index
-                return True
-        if key == ord("s") and self.index <= 10:
-            self.save.arrange_bag()
-            self.result = 100 + self.index
             return True
-        return False
+        else:
+            return False
+        self.index = lo + pos
+        return True
 
 
 
@@ -1797,101 +1834,466 @@ class KeyPanel(UIPanel):
 
 
 class UIOverlay(RunNode):
+    """Ported from src/UI.cpp: top tabs, six left Head cards and system menu."""
+
+    TABS = ["狀態", "物品", "系統"]
+    TAB_TEXTURES = [122, 124, 125]
+    SYSTEM_ITEMS = ["讀取進度", "保存進度", "遊戲配置", "離開遊戲"]
+    EXIT_ITEMS = ["我點錯了", "離開遊戲", "返回開頭"]
+    RESULT_QUIT = 2003
+    RESULT_RETURN_TITLE = 2004
+
     def __init__(self, save, slot: int = -1, shop_index: int | None = None):
         super().__init__()
         self.save = save
         self.slot = slot
         self.dark_ = 1
-        self.menu_index = 0
-        self.focus = 0
-        self.panels = [StatusPanel(save), ItemPanel(save, slot), TeamPanel(save),
-                       ShopPanel(save, slot, shop_index or 0), SavePanel(save),
-                       ConfigPanel(save), KeyPanel(save)]
         self.used_item_id = None
+        self.shop_mode = shop_index is not None
+        self.shop_panel = ShopPanel(save, slot, shop_index or 0) if self.shop_mode else None
+        self.status_panel = StatusPanel(save)
+        self.item_panel = ItemPanel(save, slot)
+        self.team_panel = TeamPanel(save)
+        self.save_panel = None
+        self.config_panel = None
+        self.key_panel = KeyPanel(save)
+        self.panels = [self.status_panel, self.item_panel, self.team_panel,
+                       self.shop_panel or ShopPanel(save, slot, 0),
+                       SavePanel(save, 0), ConfigPanel(save), self.key_panel]
+        self.tab = 0
+        self.focus = 0
+        self.system_index = 0
+        self.system_sub = None
+        self.system_sub_kind = None
+        self.exit_index = 0
         self.menu_rects = []
-        if shop_index is not None:
-            self.menu_index = 3
-            self.focus = 1
-        else:
+        self.tab_rects = []
+        self.head_rects = []
+        self.mouse_ui = None
+        self.load_panel = None
+        slots = self._team_slots()
+        self.head_slot = slots[0] if slots else -1
+        if not self.shop_mode:
             page = int(os.environ.get("KYS_UI_PAGE", "0") or 0)
-            if 0 <= page < len(self.panels):
-                self.menu_index = page
+            if page in (0, 1):
+                self.tab = page
                 self.focus = 1
+            elif page >= 2:
+                self.tab = 2
+                self.focus = 0
+        self._sync_status_head()
+
+    def _team_slots(self):
+        return [i for i, t in enumerate(self.save.base.Team) if int(t) >= 0]
+
+    def _rid_at(self, slot: int):
+        if slot is None or not (0 <= int(slot) < 6):
+            return None
+        rid = int(self.save.base.Team[int(slot)])
+        return rid if rid >= 0 else None
+
+    def _sync_status_head(self):
+        if self.tab == 0 and self.focus == 1:
+            rid = self.status_panel._role_id()
+            slots = self._team_slots()
+            if rid is not None and rid in slots:
+                self.head_slot = slots.index(rid)
+        rid = self._rid_at(self.head_slot)
+        if self.tab == 0:
+            self.status_panel.set_selected_role(rid)
+        else:
+            self.status_panel.set_selected_role(None)
+
+    def _select_head(self, slot: int):
+        if slot not in self._team_slots():
+            return
+        self.head_slot = int(slot)
+        if self.tab == 0:
+            self.status_panel.set_selected_role(self._rid_at(slot))
+        try:
+            from ..core.trace import record
+
+            record("ui.head", slot=int(slot), role_id=self._rid_at(slot), tab=self.tab)
+        except Exception:
+            pass
+
+    def _switch_tab(self, tab: int):
+        if not (0 <= tab < 3):
+            return
+        self.tab = tab
+        try:
+            from ..core.trace import record
+
+            record("ui.tab", tab=tab)
+        except Exception:
+            pass
+        self.system_sub = None
+        self.system_sub_kind = None
+        self.save_panel = None
+        self.config_panel = None
+        self.focus = 1 if tab in (0, 1) else 0
+        self.item_panel.try_role_id = None
+        self._sync_status_head()
 
     def current_panel(self):
-        return self.panels[self.menu_index] if self.menu_index < len(self.panels) else None
+        if self.shop_mode:
+            return self.shop_panel
+        if self.tab == 0:
+            return self.status_panel
+        if self.tab == 1:
+            return self.item_panel
+        if self.system_sub is not None:
+            return self.system_sub
+        return None
+
+    def _head_rect(self, slot: int):
+        return pygame.Rect(20, 60 + slot * 90, 250, 90)
+
+    def _head_under(self, ux: int, uy: int):
+        for slot in self._team_slots():
+            if self._head_rect(slot).collidepoint(ux, uy):
+                return slot
+        return None
+
+    def _update_try_role(self, ux, uy):
+        self.mouse_ui = (ux, uy) if ux is not None else None
+        if self.tab == 1:
+            slot = self._head_under(ux, uy) if self.mouse_ui else None
+            self.item_panel.try_role_id = self._rid_at(slot) if slot is not None else None
+        else:
+            self.item_panel.try_role_id = None
+
+    def _draw_tabs(self):
+        tm = TextureManager.get_instance()
+        font = Font.get_instance()
+        eng = Engine.get_instance()
+        self.tab_rects = []
+        for i, name in enumerate(self.TABS):
+            x, y = 10 + 80 * i, 10
+            rect = pygame.Rect(x, y, 72, 34)
+            self.tab_rects.append(rect)
+            if i == self.tab and not self.shop_mode:
+                eng.fill_color((90, 70, 20, 190), x - 2, y - 2, 74, 38)
+            tex = tm.get_texture("title", self.TAB_TEXTURES[i])
+            if tex is not None:
+                tm.render_texture(tex, x, y, RenderInfo(alpha=192 if i != self.tab else 255))
+            font.draw(name, 18, x + 4, y + 6,
+                      (255, 225, 150, 255) if i == self.tab else (220, 220, 220, 255))
+
+    def _draw_head(self, slot: int):
+        from . import types
+        from .types import max_values
+
+        rid = self._rid_at(slot)
+        if rid is None:
+            return
+        role = self.save.role_state(rid)
+        if role is None:
+            return
+        x, y = 20, 60 + slot * 90
+        font = Font.get_instance()
+        eng = Engine.get_instance()
+        tm = TextureManager.get_instance()
+        dim = False
+        text = ""
+        if self.tab == 0:
+            dim = slot != self.head_slot
+        elif self.tab == 1:
+            item = self.item_panel.current_item
+            if item is not None:
+                if role.Equip0 == item.ID or role.Equip1 == item.ID \
+                        or role.PracticeItem == item.ID:
+                    text = "使用中"
+                if types.can_use_item(role, item):
+                    dim = False
+                else:
+                    dim = True
+            else:
+                dim = True
+        elif self.tab == 2:
+            dim = False
+        color = (128, 128, 128) if dim else (255, 255, 255)
+        alpha = 128 if dim else 255
+        if role.HP <= 0:
+            color = (color[0] // 4, color[1] // 4, color[2] // 4)
+        color = (max(0, color[0] - 2 * max(0, role.Poison)),
+                 color[1],
+                 max(0, color[2] - 2 * max(0, role.Poison)))
+        tex = tm.get_texture("title", 102)
+        if tex is not None:
+            tm.render_texture(tex, x, y, RenderInfo(c=(color[0], color[1], color[2], 255)))
+        else:
+            eng.fill_color((*color, 180), x, y, 250, 90)
+        tm.render_texture("head", int(role.HeadID), x + 10, y,
+                          RenderInfo(c=(color[0], color[1], color[2], 255)), 64, 64)
+        if text:
+            font.draw_with_box(text, 18, x + 20, y + 65,
+                               (255, 255, 255, 255), 255, 192)
+        font.draw(role.Name, 16, x + 117, y + 9, (255, 255, 255, 255), alpha)
+        font.draw(str(role.Level), 16, x + 99, y + 5, (250, 200, 50, 255), alpha)
+        hp = max(0, min(role.HP, role.MaxHP))
+        if role.MaxHP > 0:
+            eng.fill_color((196, 25, 16, alpha), x + 96, y + 32,
+                           max(0, 138 * hp // role.MaxHP), 9)
+        font.draw(f"{hp:3d}/{role.MaxHP:3d}", 16, x + 138, y + 28,
+                  (250, 200, 50, 255), alpha)
+        if role.MaxMP > 0:
+            c = (200, 200, 200)
+            c_text = (255, 255, 255)
+            if role.MPType == 0:
+                c, c_text = (112, 12, 112), (240, 150, 240)
+            elif role.MPType == 1:
+                c, c_text = (224, 180, 32), (250, 200, 50)
+            eng.fill_color((*c, alpha), x + 96, y + 48,
+                           max(0, 138 * role.MP // role.MaxMP), 9)
+            font.draw(f"{role.MP:3d}/{role.MaxMP:3d}", 16, x + 138, y + 44,
+                      (*c_text, 255), alpha)
+        pp = max(0, min(100, role.PhysicalPower))
+        eng.fill_color((128, 128, 255, alpha), x + 115, y + 65,
+                       max(0, 83 * pp // 100), 9)
+        font.draw(str(role.PhysicalPower), 16, x + 154, y + 61,
+                  (250, 200, 50, 255), alpha)
 
     def draw(self):
-        Font.get_instance().draw("系统菜单", 30, 60, 70, (255, 230, 170, 255))
-        self.menu_rects = []
-        for i, name in enumerate(MENU_ITEMS):
-            y = 140 + i * 46
-            rect = pygame.Rect(50, y - 6, 220, 40)
-            self.menu_rects.append(rect)
-            if i == self.menu_index:
-                Engine.get_instance().fill_color((90, 70, 20, 180), rect.x, rect.y, rect.w, rect.h)
-            color = (255, 225, 150, 255) if i == self.menu_index else (220, 220, 220, 255)
-            Font.get_instance().draw(name, 26, 70, y, color)
-        panel = self.current_panel()
-        if panel is not None:
-            panel.draw()
-        hint = "↑↓ 选择  Enter 进入  Esc 关闭" if self.focus == 0 else "↑↓ 浏览  ←/Esc 返回"
-        Font.get_instance().draw(hint, 20, 60, 690, (180, 220, 255, 255))
+        if self.shop_mode:
+            self.shop_panel.draw()
+            return
+        self._draw_tabs()
+        for slot in self._team_slots():
+            self._draw_head(slot)
+        if self.tab == 0:
+            self._sync_status_head()
+            self.status_panel.draw()
+            hint = "↑↓ 選擇角色  Enter 進入操作  Esc 關閉"
+        elif self.tab == 1:
+            self.item_panel.draw()
+            hint = "滑鼠懸停頭像選目標  Enter 確認  Esc 關閉"
+        else:
+            self._draw_system()
+            hint = "←→ 選擇  Enter 確認  Esc 關閉"
+        Font.get_instance().draw(hint, 20, 20, 700, (180, 220, 255, 255))
+
+    def _draw_system(self):
+        font = Font.get_instance()
+        eng = Engine.get_instance()
+        if self.system_sub is not None:
+            self.system_sub.draw()
+            return
+        if self.system_sub_kind == "exit":
+            for i, label in enumerate(self.EXIT_ITEMS):
+                y = 100 + i * 40
+                if i == self.exit_index:
+                    eng.fill_color((90, 70, 20, 190), 756, y - 4, 190, 36)
+                font.draw(label, 24, 760, y,
+                          (255, 225, 150, 255) if i == self.exit_index else (230, 230, 230, 255))
+            return
+        for i, label in enumerate(self.SYSTEM_ITEMS):
+            x, y = 400 + 120 * i, 50
+            if i == self.system_index:
+                eng.fill_color((90, 70, 20, 180), x - 8, y - 6, 112, 38)
+            font.draw(label, 24, x, y,
+                      (255, 225, 150, 255) if i == self.system_index else (230, 230, 230, 255))
+
+    def _open_system_sub(self, index: int):
+        if index == 0:
+            self.save_panel = SavePanel(self.save, mode=0)
+            self.system_sub = self.save_panel
+            self.system_sub_kind = "load"
+        elif index == 1:
+            self.save_panel = SavePanel(self.save, mode=1)
+            self.system_sub = self.save_panel
+            self.system_sub_kind = "save"
+        elif index == 2:
+            self.config_panel = ConfigPanel(self.save)
+            self.system_sub = self.config_panel
+            self.system_sub_kind = "config"
+        elif index == 3:
+            self.system_sub = None
+            self.system_sub_kind = "exit"
+            self.exit_index = 0
+
+    def _close_system_sub(self):
+        self.system_sub = None
+        self.system_sub_kind = None
+        self.save_panel = None
+        self.config_panel = None
+
+    def _finish_panel(self, panel):
+        if panel is None or panel.result < 0:
+            return False
+        if hasattr(panel, "used_item_id"):
+            self.used_item_id = panel.used_item_id
+        self.exit_with_result(panel.result)
+        return True
+
+    def _handle_sub_result(self):
+        sub = self.system_sub
+        if sub is None or sub.result < 0:
+            return False
+        if isinstance(sub, ConfigPanel):
+            if sub.result == ConfigPanel.RESULT_CLOSE:
+                self._close_system_sub()
+                return True
+        if isinstance(sub, SavePanel):
+            result = sub.result
+            if 100 <= result < 200 or 0 <= result < 100:
+                self.exit_with_result(result)
+                return True
+        return False
+
+    def _deal_system_key(self, key: int):
+        if self.system_sub is not None:
+            if key == events.K_ESCAPE:
+                self._close_system_sub()
+                return
+            self.system_sub.handle_key(key)
+            self._handle_sub_result()
+            return
+        if self.system_sub_kind == "exit":
+            if key in (events.K_UP, ord("w")):
+                self.exit_index = (self.exit_index - 1) % len(self.EXIT_ITEMS)
+            elif key in (events.K_DOWN, ord("s")):
+                self.exit_index = (self.exit_index + 1) % len(self.EXIT_ITEMS)
+            elif key in (events.K_RETURN, events.K_SPACE):
+                if self.exit_index == 0:
+                    self.system_sub_kind = None
+                elif self.exit_index == 1:
+                    Engine.get_instance().stop = True
+                    self.exit_with_result(self.RESULT_QUIT)
+                else:
+                    self.exit_with_result(self.RESULT_RETURN_TITLE)
+            elif key == events.K_ESCAPE:
+                self.system_sub_kind = None
+            return
+        if key in (events.K_LEFT, events.K_UP, ord("a"), ord("w")):
+            self.system_index = (self.system_index - 1) % len(self.SYSTEM_ITEMS)
+        elif key in (events.K_RIGHT, events.K_DOWN, ord("d"), ord("s")):
+            self.system_index = (self.system_index + 1) % len(self.SYSTEM_ITEMS)
+        elif key in (events.K_RETURN, events.K_SPACE):
+            self._open_system_sub(self.system_index)
+        elif key == events.K_ESCAPE:
+            self.exit_with_result(-1)
+
+    def _deal_system_mouse(self, e, ux: int, uy: int):
+        if self.system_sub is not None:
+            if hasattr(self.system_sub, "handle_mouse"):
+                self.system_sub.handle_mouse(e, ux, uy)
+                self._handle_sub_result()
+            return
+        if e.type != events.EVENT_MOUSE_BUTTON_UP or e.button != events.BUTTON_LEFT:
+            return
+        if self.system_sub_kind == "exit":
+            for i in range(len(self.EXIT_ITEMS)):
+                if 756 <= ux <= 950 and 96 + i * 40 <= uy <= 132 + i * 40:
+                    self.exit_index = i
+                    self._deal_system_key(events.K_RETURN)
+                    return
+            return
+        for i in range(len(self.SYSTEM_ITEMS)):
+            x, y = 392 + 120 * i, 44
+            if x <= ux <= x + 112 and y <= uy <= y + 38:
+                self.system_index = i
+                self._deal_system_key(events.K_RETURN)
+                return
 
     def deal_event(self, e):
-        if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT:
+        if self.shop_mode:
+            if e.type == events.EVENT_KEY_DOWN:
+                if e.key == events.K_ESCAPE:
+                    self.exit_with_result(-1)
+                    return
+                self.shop_panel.handle_key(e.key)
+            elif e.type == events.EVENT_KEY_UP:
+                self.shop_panel.handle_key_up(e.key)
+            elif e.type in (events.EVENT_MOUSE_BUTTON_UP, events.EVENT_MOUSE_BUTTON_DOWN,
+                            events.EVENT_MOUSE_MOTION):
+                inside, ux, uy = Engine.get_instance().window_to_ui_space(e.x, e.y, False)
+                if inside:
+                    self.shop_panel.handle_mouse(e, ux, uy)
+            if self.shop_panel.result >= 0:
+                if self.shop_panel.result == ShopPanel.SHOP_CANCEL:
+                    self.exit_with_result(-1)
+                else:
+                    self.exit_with_result(0)
+            return
+        key = e.key if e.type in (events.EVENT_KEY_DOWN, events.EVENT_KEY_UP) else 0
+        if e.type == events.EVENT_KEY_DOWN and key in (ord("1"), ord("2"), ord("3")):
+            self._switch_tab(key - ord("1"))
+            return
+        if e.type in (events.EVENT_MOUSE_BUTTON_UP, events.EVENT_MOUSE_BUTTON_DOWN,
+                      events.EVENT_MOUSE_MOTION):
             inside, ux, uy = Engine.get_instance().window_to_ui_space(e.x, e.y, False)
-            if inside:
-                for i, rect in enumerate(self.menu_rects):
-                    if rect.collidepoint(ux, uy):
-                        self.menu_index = i
-                        self.focus = 0
-                        if i == len(MENU_ITEMS) - 1:
-                            self.exit_with_result(-1)
-                        return
-        if self.focus == 1 and e.type in (
-                events.EVENT_MOUSE_BUTTON_UP, events.EVENT_MOUSE_BUTTON_DOWN,
-                events.EVENT_MOUSE_MOTION):
-            inside, ux, uy = Engine.get_instance().window_to_ui_space(e.x, e.y, False)
-            panel = self.current_panel()
-            if inside and panel is not None and hasattr(panel, "handle_mouse"):
-                panel.handle_mouse(e, ux, uy)
-                if panel.result >= 0:
-                    if hasattr(panel, "used_item_id"):
-                        self.used_item_id = panel.used_item_id
-                    self.exit_with_result(panel.result)
+            if not inside:
                 return
-        if e.type == events.EVENT_KEY_UP and self.focus == 1:
-            panel = self.current_panel()
-            if panel is not None and hasattr(panel, "handle_key_up"):
-                panel.handle_key_up(e.key)
+            if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT:
+                for i, rect in enumerate(self.tab_rects):
+                    if rect.collidepoint(ux, uy):
+                        self._switch_tab(i)
+                        return
+            self._update_try_role(ux, uy)
+            if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT \
+                    and self.tab == 0:
+                slot = self._head_under(ux, uy)
+                if slot is not None:
+                    self._select_head(slot)
+                    self.focus = 0
+                    return
+            if self.tab == 0:
+                if self.status_panel.chooser is not None or self.status_panel.submenu:
+                    self.status_panel.handle_key(events.K_UNKNOWN)
+                return
+            if self.tab == 1:
+                self.item_panel.handle_mouse(e, ux, uy)
+                self._finish_panel(self.item_panel)
+                return
+            if self.tab == 2:
+                self._deal_system_mouse(e, ux, uy)
+            return
+        if e.type == events.EVENT_KEY_UP:
+            if self.tab == 2 and self.system_sub is not None \
+                    and hasattr(self.system_sub, "handle_key_up"):
+                self.system_sub.handle_key_up(key)
+            elif self.tab == 1:
+                self.item_panel.handle_key_up(key) if hasattr(self.item_panel, "handle_key_up") else None
             return
         if e.type != events.EVENT_KEY_DOWN:
             return
-        key = e.key
-        if self.focus == 0:
-            if key in (events.K_UP, events.K_LEFT):
-                self.menu_index = (self.menu_index - 1) % len(MENU_ITEMS)
-            elif key in (events.K_DOWN, events.K_RIGHT):
-                self.menu_index = (self.menu_index + 1) % len(MENU_ITEMS)
-            elif key in (events.K_RETURN, events.K_SPACE):
-                if self.menu_index == len(MENU_ITEMS) - 1:
-                    self.exit_with_result(-1)
-                else:
+        if self.tab == 0:
+            if self.focus == 0:
+                slots = self._team_slots()
+                if not slots:
+                    return
+                try:
+                    pos = slots.index(self.head_slot)
+                except ValueError:
+                    pos = 0
+                if key in (events.K_UP, ord("w")):
+                    self._select_head(slots[(pos - 1) % len(slots)])
+                elif key in (events.K_DOWN, ord("s")):
+                    self._select_head(slots[(pos + 1) % len(slots)])
+                elif key in (events.K_RETURN, events.K_SPACE, events.K_RIGHT):
                     self.focus = 1
-            elif key == events.K_ESCAPE:
-                self.exit_with_result(-1)
-        else:
-            panel = self.current_panel()
+                    self._sync_status_head()
+                elif key == events.K_ESCAPE:
+                    self.exit_with_result(-1)
+            else:
+                if key == events.K_ESCAPE:
+                    self.focus = 0
+                    self._sync_status_head()
+                else:
+                    self.status_panel.handle_key(key)
+                    self._sync_status_head()
+            return
+        if self.tab == 1:
             if key == events.K_ESCAPE:
-                self.focus = 0
+                if self.item_panel.chooser is not None:
+                    self.item_panel.handle_key(key)
+                    return
+                self.exit_with_result(-1)
                 return
-            if key in (events.K_LEFT, events.K_PAGEUP):
-                self.focus = 0
-                return
-            if panel is not None:
-                panel.handle_key(key)
-                if panel.result >= 0:
-                    if hasattr(panel, "used_item_id"):
-                        self.used_item_id = panel.used_item_id
-                    self.exit_with_result(panel.result)
+            self.item_panel.handle_key(key)
+            self._finish_panel(self.item_panel)
+            return
+        if self.tab == 2:
+            self._deal_system_key(key)
+

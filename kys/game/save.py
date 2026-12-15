@@ -198,6 +198,22 @@ class Save:
         self.shops = self._rows("shop")
         self._build_indexes()
         self._load_submap_arrays()
+        try:
+            from ..core.trace import record
+
+            record("save.load", slot=int(number),
+                   base={"InSubMap": self.base.InSubMap,
+                         "MainMapX": self.base.MainMapX,
+                         "MainMapY": self.base.MainMapY,
+                         "SubMapX": self.base.SubMapX,
+                         "SubMapY": self.base.SubMapY,
+                         "FaceTowards": self.base.FaceTowards,
+                         "Team": list(self.base.Team)},
+                   roles=len(self.role_list), items=len(self.items),
+                   magics=len(self.magics), submaps=len(self.submaps),
+                   shops=len(self.shop_list), bag=list(self.bag))
+        except Exception:
+            pass
         if not self._loaded_zipped and self.zip_save:
             try:
                 self.write(number, base=self.base, bag=self.bag,
@@ -563,6 +579,15 @@ class Save:
                     with open(sidecar, "w", encoding="utf-8") as f:
                         json.dump(story, f, ensure_ascii=False)
                 self._loaded_zipped = False
+                try:
+                    from ..core.trace import record
+
+                    record("save.write", slot=int(slot), zipped=False,
+                           bag=list(self.bag), base={"InSubMap": self.base.InSubMap,
+                                                     "MainMapX": self.base.MainMapX,
+                                                     "MainMapY": self.base.MainMapY})
+                except Exception:
+                    pass
                 return True
             except OSError:
                 return False
@@ -593,6 +618,15 @@ class Save:
         except OSError:
             return False
         self._loaded_zipped = True
+        try:
+            from ..core.trace import record
+
+            record("save.write", slot=int(slot), zipped=True,
+                   bag=list(self.bag), base={"InSubMap": self.base.InSubMap,
+                                             "MainMapX": self.base.MainMapX,
+                                             "MainMapY": self.base.MainMapY})
+        except Exception:
+            pass
         return True
 
     def save_all(self, slot: int, story=None) -> bool:

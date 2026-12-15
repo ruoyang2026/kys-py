@@ -116,7 +116,34 @@
 - [x] 7 存档：`item/magic/submap/shop` 按中文列名映射（含旧/新物品 Schema）；松散存档 `N.db + allsin/alldef` 读写与 zip 自动转换；`MoneyItemID` 走 `Rules`/`[constant]`
 - [x] 8 输入与脚本：`Light/Heavy/Long/Slash/Item` 接入 classic 战斗菜单/格挡/确认/取消；HostAPI 增加角色数值/武学/装备武学/队伍/物品/银两/地图/子场景/NPC 查询修改
 - [x] 9 清理 `ui.py` 旧重复类/未用常量；Engine 补全屏/左上高光标志，RunNode 补虚拟手柄标志；新增 `tests/test_m1_priority.py`
-- [ ] 剩余：壁灯四角方向光/建筑遮挡的逐像素光照与完整 golden 像素回归、Cifa 完整解释器与剩余 Event 指令、系统 UI 左侧 6 个 Head 主控切换与 TeamPanel 换位非 C++ 原版交互的取舍
+- [x] 剩余项中的系统 UI 左侧 6 个 Head 主控切换已补；壁灯四角方向光/遮挡像素光照已补；TeamPanel 额外交互保留但不再作为系统 UI 入口
+- [ ] 仍暂缓/未完成：Hades/Sekiro/RTS/Paper 战斗模式、Cifa 完整解释器与剩余 Event 指令、完整 golden 像素回归（仅完成无头冒烟与 golden 比较工具）
+
+## 第四轮优先项（UI 左侧 Head + 壁灯方向光 + 差异框架）
+
+- [x] 系统 UI 按 `UI.cpp`/`UISystem.cpp` 重构：顶部 3 个标签（狀態/物品/系統，键 1/2/3）；左侧 6 个 `Head` 卡片（头像/等级/HP/MP/体力/中毒/死亡变暗/使用中标记）
+- [x] 状态页：左侧 Head 直接选择主控/查看角色，Up/Down 切角色、Enter 进入操作；状态属性随选中 Head 同步
+- [x] 物品页：左侧 Head 显示当前物品是否可用/使用中；鼠标悬停或点击 Head 设置 `try_role_id`，确认物品直接作用于该角色（对应 `UIItem::try_role_`），无悬停时弹出 `TeamMenu`
+- [x] 系统页按 `UISystem.cpp` 4 项（讀取進度/保存進度/遊戲配置/離開遊戲）与退出确认（我點錯了/離開遊戲/返回開頭）；`SavePanel` 支持读/写 mode 与槽位 1–10/自动档
+- [x] 壁灯四角方向光：`SubScene::wall_lantern_colors` 逐字复刻 `Scene::wallLanternColors`（四角采样、沿墙方向、facing、距离平滑、warm 通道补偿）
+- [x] 壁灯像素光照：`Engine.render_texture_light` 使用 numpy 按 SDL 对角线三角插值 4 角顶点色，实现 `renderTextureMesh` 语义；支持 `brightness_v` 加色高光 pass 与 `texture_top_left_highlight`
+- [x] `renderLanternScene` 语义：`apply_lantern_scene` 按网格顶点颜色与三角插值对场景做暖光/环境色乘法；主地图与子场景接入
+- [x] 主/子场景建筑、NPC、装饰、主角使用 `render_texture_light`，墙体按 `isWallTile` 方向决定光照，地面/墙面/角色顺序保持深度排序
+- [x] C++ probe / Python trace 差分框架：
+  - `kys/core/trace.py` JSONL trace（`KYS_TRACE` 启用），记录 types/save/map/subscene/UI 事件
+  - `tools/parity_probe.py` 统一种子用例与外部 C++ probe JSONL 协议（stdin/stdout）
+  - `tools/trace_diff.py` 逐事件字段级 diff
+  - `tools/golden_check.py` 截图阈值/像素差统计
+  - `tests/test_parity.py` + `tests/test_m1_priority.py` 覆盖框架与光照/Head 测试
+- [ ] 待补：C++ probe 可执行文件需要 C++ 工具链或加入 kys-cpp 构建工程（当前环境无可用 g++/MSVC，已提供协议与 Python 端）；需在具备工具链环境做一次 C++/Python 字段级差分
+- [ ] 待补：完整 golden 截图集合（标题/主地图/室内/6 菜单/商店/战斗）与 C++ 原版逐 checkpoint 验证
+
+## 第四轮验证
+
+- `python -m pytest -q`：125 passed
+- `python tools/check_encoding.py`：通过
+- 无头 UI 冒烟：UIOverlay/Status/Item/Team/Shop/Config/Key/TeamMenu/ItemModal 绘制通过
+- 无头子场景绘制：夜间壁灯/环境光路径通过
 
 ## 第三轮验证
 

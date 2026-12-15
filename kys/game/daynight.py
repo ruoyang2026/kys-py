@@ -154,6 +154,72 @@ def apply_ambient_and_lantern(target: pygame.Surface, ambient, lamp_pos,
                     special_flags=pygame.BLEND_RGB_ADD)
 
 
+def _lround(value: float) -> int:
+    return int(math.floor(float(value) + 0.5))
+
+
+def apply_lantern_scene(target: pygame.Surface, ambient, lamp_pos,
+                        radius: int, spacing: int) -> None:
+    """Port of Scene::renderLanternScene mesh sampling (per-pixel multiply)."""
+    ambient = tuple(int(v) for v in ambient[:3])
+    if ambient == (255, 255, 255):
+        return
+    try:
+        import numpy as np
+    except Exception:
+        apply_ambient_and_lantern(target, ambient, lamp_pos, radius)
+        return
+    w, h = target.get_size()
+    spacing = max(1, int(spacing))
+    cols = (w + spacing - 1) // spacing
+    rows = (h + spacing - 1) // spacing
+    lx, ly = float(lamp_pos[0]), float(lamp_pos[1])
+    radius = max(1.0, float(radius))
+    warm = (255, 239, 208)
+    vx = np.array([min(x * spacing, w) for x in range(cols + 1)], dtype=np.float32)
+    vy = np.array([min(y * spacing, h) for y in range(rows + 1)], dtype=np.float32)
+    dx = vx[None, :] - lx
+    dy = vy[:, None] - ly
+    dist = np.sqrt(dx * dx + dy * dy)
+    t = np.clip(1.0 - dist / radius, 0.0, 1.0)
+    light = t * t * (3.0 - 2.0 * t)
+    grid = np.empty((rows + 1, cols + 1, 3), dtype=np.float32)
+    for c in range(3):
+        base = float(ambient[c])
+        grid[..., c] = np.floor(base + (max(base, float(warm[c])) - base) * light + 0.5)
+    grid = np.clip(grid, 0.0, 255.0)
+
+    px = np.broadcast_to(np.arange(w, dtype=np.float32)[None, :], (h, w))
+    py = np.broadcast_to(np.arange(h, dtype=np.float32)[:, None], (h, w))
+    gx = np.clip((px // spacing).astype(np.int32), 0, max(0, cols - 1))
+    gy = np.clip((py // spacing).astype(np.int32), 0, max(0, rows - 1))
+    x0 = np.minimum(gx * spacing, w).astype(np.float32)
+    x1 = np.minimum((gx + 1) * spacing, w).astype(np.float32)
+    y0 = np.minimum(gy * spacing, h).astype(np.float32)
+    y1 = np.minimum((gy + 1) * spacing, h).astype(np.float32)
+    u = np.where(x1 > x0, (px - x0) / np.maximum(1.0, x1 - x0), 0.0)
+    v = np.where(y1 > y0, (py - y0) / np.maximum(1.0, y1 - y0), 0.0)
+    top = u >= v
+    wtl = np.where(top, 1.0 - u, 1.0 - v)
+    wtr = np.where(top, u - v, 0.0)
+    wbr = np.where(top, v, u)
+    wbl = np.where(top, 0.0, v - u)
+    c00 = grid[gy, gx]
+    c01 = grid[gy, gx + 1]
+    c11 = grid[gy + 1, gx + 1]
+    c10 = grid[gy + 1, gx]
+    color = (wtl[..., None] * c00 + wtr[..., None] * c01
+             + wbr[..., None] * c11 + wbl[..., None] * c10)
+    try:
+        pixels = pygame.surfarray.pixels3d(target)
+        rgb = np.asarray(pixels, dtype=np.float32)
+        rgb *= color.transpose(1, 0, 2) / 255.0
+        pixels[:, :, :] = np.clip(rgb, 0, 255).astype(np.uint8)
+        del pixels
+    except Exception:
+        pass
+
+
 class Cloud:
     def __init__(self, max_x: int, max_y: int, num_style: int = 4):
         self.max_x = max_x
