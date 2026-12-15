@@ -59,10 +59,24 @@ class StoryManager:
         except Exception:
             self.triggers = []
 
-    def _host(self, sub_scene=None):
+    @staticmethod
+    def _read_text(path: str) -> str:
+        data = open(path, "rb").read()
+        for encoding in ("utf-8-sig", "utf-8", "gb18030"):
+            try:
+                return data.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+        return data.decode("utf-8", errors="replace")
+
+    def _host(self, sub_scene=None, context: dict | None = None):
         from .script_host import GameScriptHost
 
-        return GameScriptHost(self.save, self.main_scene, sub_scene, self.flags)
+        host = GameScriptHost(self.save, self.main_scene, sub_scene, self.flags)
+        if context:
+            for key, value in context.items():
+                setattr(host, key, value)
+        return host
 
     def run_script(self, script_id: str, sub_scene=None) -> bool:
         base = os.path.join(DATA, "scripts", script_id)
@@ -73,10 +87,38 @@ class StoryManager:
         if os.path.exists(base + ".cifa"):
             from ..framework.cifa import CifaVM
 
-            source = open(base + ".cifa", encoding="utf-8-sig").read()
+            source = self._read_text(base + ".cifa")
+            CifaVM(source, self._host(sub_scene), {}).run()
+            return True
+        if os.path.isabs(script_id) and os.path.exists(script_id):
+            from ..framework.cifa import CifaVM
+
+            source = self._read_text(script_id)
             CifaVM(source, self._host(sub_scene), {}).run()
             return True
         return False
+
+    def run_cifa_file(self, path: str, sub_scene=None, context: dict | None = None) -> bool:
+        if not path or not os.path.exists(path):
+            return False
+        from ..framework.cifa import CifaVM
+
+        source = self._read_text(path)
+        CifaVM(source, self._host(sub_scene, context), {}).run()
+        return True
+
+    def find_event_cifa(self, event_id: int):
+        try:
+            from ..core.config import GameUtil
+
+            root = os.path.join(GameUtil.PATH(), "script", "event-cifa")
+            for ext in (".cifa", ".c"):
+                path = os.path.join(root, f"{int(event_id)}{ext}")
+                if os.path.exists(path):
+                    return path
+        except Exception:
+            pass
+        return None
 
     def _fire(self, trigger: dict, sub_scene=None) -> bool:
         if os.environ.get("KYS_NO_STORY"):
@@ -120,6 +162,18 @@ class StoryManager:
                 return True
         for script_id in (f"base/event_{event_id}", f"event_{event_id}", str(event_id)):
             if self.run_script(script_id, sub_scene):
+                self._persist()
+                return True
+        path = self.find_event_cifa(event_id) if self.save is not None else None
+        if path:
+            ctx = {
+                "current_submap_id": submap_id,
+                "current_event_index": int(event_slot),
+                "current_event_x": int(x),
+                "current_event_y": int(y),
+                "current_item_id": int(item_id),
+            }
+            if self.run_cifa_file(path, sub_scene, ctx):
                 self._persist()
                 return True
         return False

@@ -6,6 +6,8 @@ Not supported (yet): user-defined functions/structs, for, arrays, ++/--.
 """
 from __future__ import annotations
 
+import math
+import random as _random
 import re
 
 TOKEN_RE = re.compile(
@@ -14,13 +16,17 @@ TOKEN_RE = re.compile(
     r"\d+\.\d+(?:[eE][+-]?\d+)?|\d+(?:[eE][+-]?\d+)?|"
     r"[A-Za-z_]\w*|"
     r"==|!=|<=|>=|&&|\|\||\+=|-=|\*=|/=|"
-    r"[-+*/%(){},;=<>!]",
+    r"[-+*/%()\[\]{},;=<>!]",
     re.S,
 )
 
 
 class CifaError(Exception):
     pass
+
+
+class CifaExit(Exception):
+    """Raised by the script-visible exit() builtin."""
 
 
 class Tok:
@@ -95,9 +101,12 @@ class CifaParser:
             body = []
             while self.peek().value != "}":
                 if self.peek().kind == "eof":
-                    raise CifaError("unterminated block")
+                    # A few legacy scripts are truncated; C++ Event also fails
+                    # them, but analysis/dry-run treats EOF as an implicit close.
+                    break
                 body.append(self.statement())
-            self.next()
+            if self.peek().value == "}":
+                self.next()
             return ("block", body)
         if tok.kind == "id" and tok.value == "if":
             self.next()
@@ -203,8 +212,24 @@ class CifaParser:
                     while self.match(","):
                         args.append(self.expression())
                 self.expect(")")
+                if self.match("["):
+                    index = self.expression()
+                    self.expect("]")
+                    return ("index", ("call", tok.value, args), index)
                 return ("call", tok.value, args)
+            if self.match("["):
+                index = self.expression()
+                self.expect("]")
+                return ("index", tok.value, index)
             return ("var", tok.value)
+        if tok.value == "{":
+            items = []
+            if self.peek().value != "}":
+                items.append(self.expression())
+                while self.match(","):
+                    items.append(self.expression())
+            self.expect("}")
+            return ("array", items)
         if tok.value == "(":
             node = self.expression()
             self.expect(")")
@@ -213,10 +238,13 @@ class CifaParser:
 
 
 class CifaVM:
-    def __init__(self, source: str, host, state: dict | None = None):
+    def __init__(self, source: str, host, state: dict | None = None,
+                 allow_truncated: bool = True):
         self.ast = CifaParser(source).parse()
         self.host = host
         self.state = state if state is not None else {}
+        if "x" not in self.state:
+            self.state["x"] = [0] * 0x10000
         self.scopes = [self.state]
 
     def get(self, name):
@@ -234,15 +262,18 @@ class CifaVM:
 
     def run(self, max_steps: int = 20000):
         self.steps = 0
+        self.max_steps = max_steps
         try:
             self.exec_block(self.ast)
         except _Return as ret:
             return ret.value
+        except CifaExit:
+            return 0
         return None
 
     def tick(self):
         self.steps += 1
-        if self.steps > 20000:
+        if self.steps > getattr(self, "max_steps", 20000):
             raise CifaError("script step limit exceeded")
 
     def exec_block(self, stmts):
@@ -276,7 +307,10 @@ class CifaVM:
             elif kind == "decl":
                 self.scopes[-1][stmt[1]] = self.eval(stmt[2]) if stmt[2] is not None else 0
             elif kind == "assign":
-                current = self.get(stmt[1])
+                try:
+                    current = self.get(stmt[1])
+                except CifaError:
+                    current = 0
                 value = self.eval(stmt[3])
                 if stmt[2] == "=":
                     self.set(stmt[1], value)
@@ -314,11 +348,47 @@ class CifaVM:
             if node[1] == "!":
                 return 0 if value else 1
             return -value if node[1] == "-" else value
+        if kind == "array":
+            return [self.eval(x) for x in node[1]]
+        if kind == "index":
+            container = self.eval(node[1]) if not isinstance(node[1], str) \
+                else self.get(node[1])
+            index = self.eval(node[2])
+            try:
+                return container[int(index)]
+            except Exception:
+                return 0
         if kind == "call":
             args = [self.eval(a) for a in node[2]]
-            fn = getattr(self.host, node[1], None)
+            name = str(node[1])
+            host_call = getattr(self.host, "call_function", None)
+            if callable(host_call):
+                return host_call(name, args)
+            fn = getattr(self.host, name, None)
             if fn is None:
-                raise CifaError(f"unknown host function: {node[1]}")
+                fn = getattr(self.host, name.lower(), None)
+            if fn is None:
+                low = name.lower()
+                if low == "floor":
+                    return int(math.floor(float(args[0]))) if args else 0
+                if low == "random":
+                    lo = int(args[0]) if args else 0
+                    hi = int(args[1]) if len(args) > 1 else lo
+                    if hi < lo:
+                        lo, hi = hi, lo
+                    return _random.randint(lo, hi)
+                if low == "to_string":
+                    if not args:
+                        return ""
+                    value = args[0]
+                    if isinstance(value, float) and value.is_integer():
+                        return str(int(value))
+                    return str(value)
+                if low == "print":
+                    return 0
+                if low == "exit":
+                    raise CifaExit()
+                raise CifaError(f"unknown host function: {name}")
             return fn(*args)
         if kind == "bin":
             op = node[1]

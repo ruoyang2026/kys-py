@@ -1,0 +1,104 @@
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+GAME = os.environ.get("KYS_GAME", r"E:\ai-ad\gamer\kys-cpp-4in1\game")
+CIFA_DIR = Path(GAME) / "script" / "event-cifa"
+HAS_CIFA = CIFA_DIR.exists() and any(CIFA_DIR.glob("*.cifa"))
+
+
+def test_cifa_parser_supports_arrays_index_and_legacy_truncated_block():
+    from kys.framework.cifa import CifaParser, CifaVM
+
+    parser = CifaParser("""
+    array = {10, 20, 30};
+    n = getitemcountinbag(5);
+    k = floor(n / 2 + random(-1, 1));
+    if (k < 0) { exit(); }
+    n = array[1];
+    """)
+    ast = parser.parse()
+    assert ast
+    parser2 = CifaParser('if (!foo())\n{\n    Talk("x", 1, 0, 0);')
+    assert parser2.parse()
+
+
+@pytest.mark.skipif(not HAS_CIFA, reason="original Cifa story scripts not available")
+def test_all_original_cifa_scripts_dry_run():
+    from kys.core.config import GameUtil
+    from kys.framework.cifa import CifaVM
+    from kys.game.rules import Rules
+    from kys.game.save import Save
+    from kys.game.script_host import GameScriptHost
+
+    os.environ["KYS_SCRIPT_DRY_RUN"] = "1"
+    os.environ["KYS_SCRIPT_HEADLESS"] = "1"
+    try:
+        GameUtil.init(GAME)
+        Rules.load(GameUtil.get_instance())
+        tmp = tempfile.mkdtemp(prefix="cifa_")
+        try:
+            save_dir = os.path.join(GAME, "save")
+            if os.path.exists(os.path.join(save_dir, "0.zip")):
+                shutil.copytree(save_dir, os.path.join(tmp, "save"))
+                save = Save(tmp)
+                assert save.load(0)
+            else:
+                save = Save(tmp)
+            host = GameScriptHost(save)
+            files = sorted(CIFA_DIR.glob("*.cifa"))
+            assert len(files) >= 990
+            for path in files:
+                source = path.read_bytes().decode("utf-8-sig")
+                CifaVM(source, host, {}).run(max_steps=200000)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    finally:
+        os.environ.pop("KYS_SCRIPT_DRY_RUN", None)
+        os.environ.pop("KYS_SCRIPT_HEADLESS", None)
+
+
+@pytest.mark.skipif(not HAS_CIFA, reason="original Cifa story scripts not available")
+def test_story_manager_finds_and_runs_original_event_script(monkeypatch):
+    from kys.core.config import GameUtil
+    from kys.game.save import Save
+    from kys.game.story import StoryManager
+
+    os.environ["KYS_SCRIPT_DRY_RUN"] = "1"
+    os.environ["KYS_SCRIPT_HEADLESS"] = "1"
+    try:
+        GameUtil.init(GAME)
+        tmp = tempfile.mkdtemp(prefix="cifa_story_")
+        try:
+            save_dir = os.path.join(GAME, "save")
+            if os.path.exists(os.path.join(save_dir, "0.zip")):
+                shutil.copytree(save_dir, os.path.join(tmp, "save"))
+                save = Save(tmp)
+                assert save.load(0)
+            else:
+                save = Save(tmp)
+            sm = StoryManager()
+            sm.save = save
+            sm.loaded = True
+            sm.triggers = []
+            path = sm.find_event_cifa(1)
+            assert path and path.endswith("1.cifa")
+            assert sm.run_cifa_file(path, None, {
+                "current_submap_id": 1,
+                "current_event_index": 0,
+                "current_event_x": 0,
+                "current_event_y": 0,
+                "current_item_id": -1,
+            })
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    finally:
+        os.environ.pop("KYS_SCRIPT_DRY_RUN", None)
+        os.environ.pop("KYS_SCRIPT_HEADLESS", None)

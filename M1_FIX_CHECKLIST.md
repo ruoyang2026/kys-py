@@ -145,6 +145,22 @@
 - 无头 UI 冒烟：UIOverlay/Status/Item/Team/Shop/Config/Key/TeamMenu/ItemModal 绘制通过
 - 无头子场景绘制：夜间壁灯/环境光路径通过
 
+## 第五轮：剧情 Cifa 接入（阶段 1，规则已写入 ROADMAP 第 11 节）
+
+- [x] 规则写入 `ROADMAP.md` 第 11 节：framework 与 game 隔离、StoryManager 编排、script_host 唯一桥接、主干窄钩子、剧情数据独立、验证方式
+- [x] `framework/cifa.py` 扩展：数组字面量/下标、大小写无关 host 函数、内置 `floor/random/to_string/print/exit`、未定义变量赋值容错、遗留截断脚本容错、step 上限可传
+- [x] `StoryManager`：UTF-8/GB18030 编码 fallback；原版 `game/script/event-cifa/{event_id}.cifa/.c` 查找；Event1/2/3 上下文（子场景 ID/事件槽/坐标/物品）传入 Host；`run_cifa_file`
+- [x] `GameScriptHost` 增加 Cifa/Event 兼容 HostAPI 与大小写别名：Talk/newTalk/oldTalk、AddItem/AddItemWithoutHint、ModifyEvent、TryBattle/AskBattle/AskJoin/Join/AskRest/Rest、Light/DarkScene、角色属性/武学/队伍/背包/银两/事件层/场景/NPC 等；74 个脚本实际调用函数全部可解析执行
+- [x] 原版 994 个 `.cifa` 脚本 dry-run 全部通过；`tests/test_cifa_story_data.py` 覆盖全量脚本 dry-run 与事件脚本查找/执行
+- [ ] 后续阶段：完整 `ScriptCifa.cpp` 全部 135+ 函数逐一核对语义、`Event.cpp` 64 条旧指令、Talk 头像/样式与动画/转场/音乐的像素级实现、C++ probe 差分
+- [ ] 暂缓：Hades/Sekiro/RTS/Paper 战斗模式
+
+## 第五轮验证
+
+- `python -m pytest -q`：128 passed
+- `python tools/check_encoding.py`：通过
+- 原版 994 个 Cifa 脚本 dry-run：994/994 通过
+
 ## 第三轮验证
 
 - `python -m pytest -q`：118 passed

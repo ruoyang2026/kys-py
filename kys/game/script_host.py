@@ -1,6 +1,8 @@
 """Host API: the only bridge between story scripts and the game."""
 from __future__ import annotations
 
+import os
+import random as _random
 import time
 
 import pygame
@@ -96,6 +98,18 @@ class GameScriptHost:
         self.content_repo = None
         self.last_settlement = None
         self.pending_shop = None
+        self.headless = bool(os.environ.get("KYS_SCRIPT_HEADLESS")
+                             or os.environ.get("KYS_NO_UI"))
+        self.current_submap_id = None
+        self.current_event_index = -1
+        self.current_event_x = 0
+        self.current_event_y = 0
+        self.current_item_id = -1
+        self._talk_lines = None
+        self._cifa_force_exit_flag = False
+        self._cifa_dead = False
+        self.last_talk = ""
+        self.dry_run = bool(os.environ.get("KYS_SCRIPT_DRY_RUN"))
 
     def set_flag(self, name, value=1):
         self.flags[str(name)] = value
@@ -577,6 +591,982 @@ class GameScriptHost:
             return False
         store.set_pic(slot, int(pic))
         return True
+
+    # ---- Cifa / Event compatible HostAPI ----
+    @staticmethod
+    def _iv(args, index, default=0):
+        try:
+            return int(args[index])
+        except (IndexError, TypeError, ValueError):
+            return int(default)
+
+    def _submap_index_by_id(self, submap_id):
+        try:
+            sid = int(submap_id)
+        except (TypeError, ValueError):
+            sid = -1
+        if sid < 0:
+            sid = int(self.current_submap_id if self.current_submap_id is not None
+                      else (self.save.base.InSubMap if self.save is not None else -1))
+        if self.save is not None:
+            for i in range(len(self.save.submaps)):
+                info = self.save.submap_info(i)
+                if int(info.get("ID", -1) or -1) == sid:
+                    return i, sid
+        if self.sub_scene is not None:
+            return int(getattr(self.sub_scene, "submap_index", 0)), sid
+        return None, sid
+
+    def _event_arrays(self, submap_id=-1):
+        idx, sid = self._submap_index_by_id(submap_id)
+        if idx is None or self.save is None:
+            return None, None, None
+        events = self.save.submap_events[idx]
+        layers = self.save.submap_layers[idx]
+        return idx, events, layers
+
+    def _event_offset(self, event_index=-1):
+        if event_index is None or int(event_index) < 0:
+            event_index = self.current_event_index
+        if event_index is None or int(event_index) < 0:
+            return None, None
+        return int(event_index), int(event_index) * 11
+
+    def _cifa_talk(self, *args):
+        text = ""
+        nums = []
+        for arg in args:
+            if isinstance(arg, str):
+                if not text:
+                    text = arg
+            else:
+                nums.append(int(arg))
+        self.last_talk = text
+        if self.headless or self.dry_run:
+            return 0
+        speaker = ""
+        self.say(speaker, text)
+        return 0
+
+    def _talk_lines_load(self):
+        if self._talk_lines is not None:
+            return self._talk_lines
+        self._talk_lines = []
+        try:
+            from ..core.config import GameUtil
+
+            path = os.path.join(GameUtil.PATH(), "resource", "talkutf8.txt")
+            if os.path.exists(path):
+                data = open(path, "rb").read()
+                try:
+                    text = data.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    text = data.decode("gb18030", errors="replace")
+                self._talk_lines = text.replace("\r", "").split("\n")
+        except Exception:
+            self._talk_lines = []
+        return self._talk_lines
+
+    def _cifa_old_talk(self, *args):
+        talk_id = self._iv(args, 0, -1)
+        head = self._iv(args, 1, 0)
+        style = self._iv(args, 2, 0)
+        lines = self._talk_lines_load()
+        if 0 <= talk_id < len(lines):
+            self._cifa_talk(lines[talk_id], head, style, -1)
+        return 0
+
+    def _cifa_add_item(self, *args, notice=True):
+        item_id = self._iv(args, 0, -1)
+        count = self._iv(args, 1, 0)
+        if self.save is not None:
+            self.save.add_item(item_id, count)
+        if notice and not (self.headless or self.dry_run):
+            pass
+        return 0
+
+    def _cifa_add_item_no_hint(self, *args):
+        return self._cifa_add_item(*args, notice=False)
+
+    def _cifa_modify_event(self, *args):
+        vals = [self._iv(args, i, -2) for i in range(13)]
+        while len(vals) < 13:
+            vals.append(-2)
+        submap_id, event_index, cannot, index, e1, e2, e3, cur_pic, end_pic, begin_pic, delay, x, y = vals
+        idx, events, layers = self._event_arrays(submap_id)
+        if idx is None:
+            return 0
+        if event_index < 0:
+            event_index = int(self.current_event_index)
+        if event_index < 0 or event_index >= 200 or events is None:
+            return 0
+        base = event_index * 11
+        old_x = int(events[base + 9])
+        old_y = int(events[base + 10])
+        fields = [cannot, index, e1, e2, e3, cur_pic, end_pic, begin_pic, delay]
+        for i, value in enumerate(fields):
+            if value >= -1:
+                events[base + i] = value
+        if x < -1:
+            x = old_x
+        if y < -1:
+            y = old_y
+        if layers is not None and len(layers) > 3:
+            layer = layers[3]
+            if 0 <= old_x < 64 and 0 <= old_y < 64:
+                layer[old_x + old_y * 64] = -1
+        if x < 0 or y < 0:
+            events[base + 9] = -1
+            events[base + 10] = -1
+            return 0
+        events[base + 9] = x
+        events[base + 10] = y
+        if layers is not None and len(layers) > 3 and 0 <= x < 64 and 0 <= y < 64:
+            layers[3][x + y * 64] = event_index
+        return 0
+
+    def _cifa_add_3_event_num(self, *args):
+        sid, eidx, v1, v2, v3 = (self._iv(args, i, 0) for i in range(5))
+        idx, events, _ = self._event_arrays(sid)
+        if events is None or eidx < 0 or eidx >= 200:
+            return 0
+        base = eidx * 11
+        events[base + 2] += v1
+        events[base + 3] += v2
+        events[base + 4] += v3
+        return 0
+
+    def _cifa_set_submap_layer(self, *args):
+        sid, layer, x, y, v = (self._iv(args, i, 0) for i in range(5))
+        idx, _, layers = self._event_arrays(sid)
+        if layers is not None and 0 <= layer < 6 and 0 <= x < 64 and 0 <= y < 64:
+            layers[layer][x + y * 64] = v
+        return 0
+
+    def _cifa_get_submap_layer(self, *args):
+        sid, layer, x, y = (self._iv(args, i, 0) for i in range(4))
+        idx, _, layers = self._event_arrays(sid)
+        if layers is not None and 0 <= layer < 6 and 0 <= x < 64 and 0 <= y < 64:
+            return int(layers[layer][x + y * 64])
+        return 0
+
+    def _cifa_check_event_id(self, *args):
+        event_index = self._iv(args, 0, -1)
+        value = self._iv(args, 1, 0)
+        idx, events, _ = self._event_arrays(-1)
+        if events is not None and 0 <= event_index < 200:
+            return 1 if int(events[event_index * 11 + 2]) == value else 0
+        return 0
+
+    def _cifa_check_submap_pic(self, *args):
+        sid, eidx, pic = (self._iv(args, i, 0) for i in range(3))
+        idx, events, _ = self._event_arrays(sid)
+        if events is not None and 0 <= eidx < 200:
+            base = eidx * 11
+            return 1 if pic in (int(events[base + 5]), int(events[base + 7]),
+                                int(events[base + 6])) else 0
+        return 0
+
+    def _cifa_change_submap_pic(self, *args):
+        sid, layer, old_pic, new_pic = (self._iv(args, i, 0) for i in range(4))
+        idx, _, layers = self._event_arrays(sid)
+        if layers is not None and 0 <= layer < 6:
+            arr = layers[layer]
+            for i in range(len(arr)):
+                if int(arr[i]) == old_pic:
+                    arr[i] = new_pic
+        return 0
+
+    def _cifa_open_submap(self, *args):
+        sid = self._iv(args, 0, -1)
+        if self.save is None:
+            return 0
+        from .save import SUBMAP_COLUMNS
+
+        for i in range(len(self.save.submaps)):
+            info = self.save.submap_info(i)
+            if int(info.get("ID", -1) or -1) != sid:
+                continue
+            row = self.save.submaps[i]
+            col = SUBMAP_COLUMNS[5]
+            if col in row:
+                row[col] = 0
+            break
+        return 0
+
+    def _cifa_open_all_submap(self):
+        if self.save is None:
+            return 0
+        from .save import SUBMAP_COLUMNS
+        col = SUBMAP_COLUMNS[5]
+        for i in range(len(self.save.submaps)):
+            info = self.save.submap_info(i)
+            sid = int(info.get("ID", -1) or -1)
+            value = 0
+            if sid in (2, 38):
+                value = 2
+            elif sid in (75, 80):
+                value = 1
+            row = self.save.submaps[i]
+            if col in row:
+                row[col] = value
+        return 0
+
+    def _role0(self):
+        return self._role(0)
+
+    def _cifa_add_iq(self, *args):
+        rid, value = self._iv(args, 0, 0), self._iv(args, 1, 0)
+        role = self._role(rid)
+        if role is None:
+            return 0
+        role.IQ = max(0, min(role.IQ + value, 100))
+        self._store_role(role)
+        return 0
+
+    def _cifa_add_stat(self, role_id, value, attr, max_v, also_current=None):
+        role = self._role(role_id)
+        if role is None:
+            return 0
+        value = int(value)
+        v0 = int(getattr(role, attr))
+        setattr(role, attr, max(0, min(v0 + value, int(max_v))))
+        if also_current:
+            cur_attr = also_current
+            cur_max = "MaxHP" if attr == "MaxHP" else "MaxMP"
+            cur = max(0, min(int(getattr(role, cur_attr)) + value,
+                             int(getattr(role, cur_max))))
+            setattr(role, cur_attr, cur)
+        self._store_role(role)
+        return 0
+
+    def _cifa_set_mp_type(self, *args):
+        role = self._role(self._iv(args, 0, 0))
+        if role is not None:
+            role.MPType = self._iv(args, 1, 0)
+            self._store_role(role)
+        return 0
+
+    def _cifa_set_role_magic(self, *args):
+        rid, slot, magic_id, level = (self._iv(args, i, 0) for i in range(4))
+        role = self._role(rid)
+        if role is not None and 0 <= slot < 10:
+            role.MagicID[slot] = magic_id
+            role.MagicLevel[slot] = level
+            self._store_role(role)
+        return 0
+
+    def _cifa_old_learn_magic(self, *args):
+        rid, mid = self._iv(args, 0, 0), self._iv(args, 1, -1)
+        role = self._role(rid)
+        if role is not None:
+            from . import types
+
+            types.learn_magic(role, mid)
+            self._store_role(role)
+        return 0
+
+    def _cifa_role_add_item(self, *args):
+        rid, iid, count = (self._iv(args, i, 0) for i in range(3))
+        role = self._role(rid)
+        if role is None or iid < 0 or count == 0:
+            return 0
+        found = -1
+        for i in range(4):
+            if role.TakingItem[i] == iid:
+                found = i
+                break
+        if found >= 0:
+            role.TakingItemCount[found] += count
+        else:
+            for i in range(4):
+                if role.TakingItem[i] < 0:
+                    found = i
+                    break
+            if found >= 0:
+                role.TakingItem[found] = iid
+                role.TakingItemCount[found] = count
+        # compact/merge like Event::roleAddItem
+        counts = {}
+        for i in range(4):
+            if role.TakingItem[i] >= 0 and role.TakingItemCount[i] > 0:
+                counts[role.TakingItem[i]] = counts.get(role.TakingItem[i], 0) + role.TakingItemCount[i]
+            role.TakingItem[i] = -1
+            role.TakingItemCount[i] = 0
+        for k, key in enumerate(sorted(counts)):
+            if k >= 4:
+                break
+            role.TakingItem[k] = key
+            role.TakingItemCount[k] = counts[key]
+        self._store_role(role)
+        return 0
+
+    def _cifa_join(self, *args):
+        role_id = self._iv(args, 0, -1)
+        if self.save is None:
+            return 0
+        for i in range(6):
+            if int(self.save.base.Team[i]) < 0:
+                self.save.base.Team[i] = role_id
+                role = self._role(role_id)
+                if role is not None:
+                    for k in range(4):
+                        if role.TakingItem[k] >= 0:
+                            cnt = role.TakingItemCount[k] or 1
+                            self.save.add_item(role.TakingItem[k], cnt)
+                            role.TakingItem[k] = -1
+                            role.TakingItemCount[k] = 0
+                    self._store_role(role)
+                return 0
+        return 0
+
+    def _cifa_rest(self):
+        if self.save is None:
+            return 0
+        from . import types
+
+        max_values = types.max_values()
+        for rid in list(self.save.base.Team):
+            role = self._role(rid)
+            if role is None:
+                continue
+            role.PhysicalPower = max_values["PhysicalPower"]
+            role.HP = role.MaxHP
+            role.MP = role.MaxMP
+            role.Hurt = 0
+            role.Poison = 0
+            self._store_role(role)
+        return 0
+
+    def _cifa_zero_all_mp(self):
+        if self.save is None:
+            return 0
+        for rid in list(self.save.base.Team):
+            role = self._role(rid)
+            if role is not None:
+                role.MP = 0
+                self._store_role(role)
+        return 0
+
+    def _cifa_yes_no(self, text: str = "") -> int:
+        if self.headless or self.dry_run:
+            return 1
+        return 1 if self.choice(["確認", "取消"]) == 0 else 0
+
+    def _cifa_try_battle(self, *args):
+        battle_id = self._iv(args, 0, 0)
+        get_exp = self._iv(args, 1, 0)
+        if self.headless or self.dry_run:
+            return 1
+        return 1 if self.battle(battle_id, get_exp) else 0
+
+    def _cifa_in_team(self, *args):
+        role_id = self._iv(args, 0, -1)
+        if self.save is None:
+            return 0
+        return 1 if role_id in [int(t) for t in self.save.base.Team] else 0
+
+    def _cifa_team_is_full(self):
+        if self.save is None:
+            return 1
+        return 0 if any(int(t) < 0 for t in self.save.base.Team) else 1
+
+    def _cifa_leave_team(self, *args):
+        role_id = self._iv(args, 0, -1)
+        if self.save is None:
+            return 0
+        team = self.save.base.Team
+        for i in range(6):
+            if int(team[i]) == role_id:
+                for j in range(i, 5):
+                    team[j] = team[j + 1]
+                team[5] = -1
+                break
+        return 0
+
+    def _cifa_all_leave(self):
+        if self.save is not None:
+            for i in range(1, 6):
+                self.save.base.Team[i] = -1
+        return 0
+
+    def _cifa_light(self):
+        if self.sub_scene is not None:
+            self.sub_scene.dark_scene = False
+        return 0
+
+    def _cifa_dark(self):
+        if self.sub_scene is not None:
+            self.sub_scene.dark_scene = True
+        return 0
+
+    def _cifa_dead(self):
+        self._cifa_dead = True
+        self._cifa_force_exit_flag = True
+        if not (self.headless or self.dry_run):
+            self.say("", "你已經死了。")
+        return 0
+
+    def _cifa_force_exit(self):
+        self._cifa_force_exit_flag = True
+        return 0
+
+    def _cifa_set_towards(self, *args):
+        towards = self._iv(args, 0, 0)
+        if self.sub_scene is not None:
+            self.sub_scene.towards = towards
+            self.sub_scene.force_man_pic = -1
+        elif self.main_scene is not None:
+            self.main_scene.towards = towards
+        return 0
+
+    def _cifa_set_scene_position(self, *args):
+        x, y = self._iv(args, 0, 0), self._iv(args, 1, 0)
+        if self.sub_scene is not None:
+            self.sub_scene.man_x, self.sub_scene.man_y = x, y
+        return 0
+
+    def _set_event_pic(self, event_index: int, pic: int):
+        idx, events, _ = self._event_arrays(-1)
+        if events is not None and 0 <= event_index < 200:
+            base = event_index * 11
+            events[base + 5] = pic
+            events[base + 6] = pic
+            events[base + 7] = pic
+
+    def _cifa_play_animation(self, *args):
+        event_index, begin_pic, end_pic = (self._iv(args, i, 0) for i in range(3))
+        if event_index == -1:
+            if self.sub_scene is not None:
+                self.sub_scene.force_man_pic = int(end_pic) // 2
+        else:
+            self._set_event_pic(event_index, end_pic)
+        return 0
+
+    def _cifa_play2_animation(self, *args):
+        e1, b1, end1, e2, b2, end2 = (self._iv(args, i, 0) for i in range(6))
+        self._set_event_pic(e1, end1)
+        self._set_event_pic(e2, b2 + end1 - b1)
+        return 0
+
+    def _cifa_play3_animation(self, *args):
+        vals = [self._iv(args, i, 0) for i in range(7)]
+        e1, b1, end1, e2, b2, e3, b3 = vals
+        self._set_event_pic(e1, end1)
+        self._set_event_pic(e2, b2 + end1 - b1)
+        self._set_event_pic(e3, b3 + end1 - b1)
+        return 0
+
+    def _cifa_check_role_morality(self, *args):
+        role = self._role(self._iv(args, 0, 0))
+        low, high = self._iv(args, 1, 0), self._iv(args, 2, 0)
+        return 1 if role is not None and low <= role.Morality <= high else 0
+
+    def _cifa_check_role_attack(self, *args):
+        role = self._role(self._iv(args, 0, 0))
+        low = self._iv(args, 1, 0)
+        return 1 if role is not None and role.Attack >= low else 0
+
+    def _cifa_check_role_sexual(self, *args):
+        sexual = self._iv(args, 0, 0)
+        if sexual <= 255:
+            role = self._role(0)
+            return 1 if role is not None and role.Sexual == sexual else 0
+        return 0
+
+    def _cifa_check_female(self):
+        if self.save is None:
+            return 0
+        for rid in list(self.save.base.Team):
+            role = self._role(rid)
+            if role is not None and role.Sexual == 1:
+                return 1
+        return 0
+
+    def _cifa_add_morality(self, *args):
+        role = self._role(0)
+        if role is not None:
+            role.Morality = max(0, min(role.Morality + self._iv(args, 0, 0), 100))
+            self._store_role(role)
+        return 0
+
+    def _cifa_add_fame(self, *args):
+        value = self._iv(args, 0, 0)
+        role = self._role(0)
+        if role is not None:
+            old = role.Fame
+            role.Fame += value
+            self._store_role(role)
+            if role.Fame > 200 and old <= 200:
+                self._cifa_modify_event(70, 11, 0, 11, 932, -1, -1, 7968, 7968, 7968, 0, 18, 21)
+        return 0
+
+    def _cifa_have_item_bool(self, *args):
+        return 1 if self.get_item_count(self._iv(args, 0, -1)) > 0 else 0
+
+    def _cifa_check_have5(self, *args):
+        return 1 if all(self.get_item_count(self._iv(args, i, -1)) > 0 for i in range(5)) else 0
+
+    def _cifa_check_enough_money(self, *args):
+        return 1 if self.get_money() >= self._iv(args, 0, 0) else 0
+
+    def _cifa_check_14_books(self):
+        idx, events, _ = self._event_arrays(-1)
+        if events is None:
+            return 0
+        for i in range(11, 25):
+            if int(events[i * 11 + 5]) != 4664:
+                return 0
+        return 1
+
+    def _cifa_get_item_count(self, *args):
+        return self.get_item_count(self._iv(args, 0, -1))
+
+    def _cifa_get_item_name(self, *args):
+        if self.save is None:
+            return ""
+        iid = self._iv(args, 0, 0)
+        return self.save.item_name(iid) if iid >= 0 else ""
+
+    def _cifa_get_role_name(self, *args):
+        role = self._role(self._iv(args, 0, 0))
+        return role.Name if role is not None else ""
+
+    def _cifa_get_submap_name(self, *args):
+        sid = self._iv(args, 0, 0)
+        if self.save is not None:
+            for i in range(len(self.save.submaps)):
+                info = self.save.submap_info(i)
+                if int(info.get("ID", -1) or -1) == sid:
+                    return str(info.get("Name", ""))
+        return ""
+
+    def _cifa_get_magic_name(self, *args):
+        mid = self._iv(args, 0, 0)
+        if self.save is not None:
+            magic = self.save.magic_def(mid)
+            if magic is not None:
+                return magic.Name
+        return ""
+
+    def _cifa_get_talk(self, *args):
+        idx = self._iv(args, 0, 0)
+        lines = self._talk_lines_load()
+        return lines[idx] if 0 <= idx < len(lines) else ""
+
+    def _cifa_get_role_field(self, *args, kind="role"):
+        if len(args) < 2:
+            return 0
+        index = self._iv(args, 0, 0)
+        name = args[1]
+        setting = len(args) >= 3
+        if kind == "role":
+            role = self._role(index)
+            if role is None:
+                return 0
+            field = str(name)
+            if not hasattr(role, field):
+                mapping = {
+                    "编号": "ID", "头像": "HeadID", "名字": "Name", "外号": "Nick",
+                    "性别": "Sexual", "等级": "Level", "经验": "Exp", "生命": "HP",
+                    "生命最大值": "MaxHP", "内伤": "Hurt", "中毒": "Poison",
+                    "体力": "PhysicalPower", "内力": "MP", "内力最大值": "MaxMP",
+                    "攻击力": "Attack", "轻功": "Speed", "防御力": "Defence",
+                    "医疗": "Medicine", "用毒": "UsePoison", "解毒": "Detoxification",
+                    "抗毒": "AntiPoison", "拳掌": "Fist", "御剑": "Sword",
+                    "耍刀": "Knife", "特殊": "Unusual", "暗器": "HiddenWeapon",
+                    "武学常识": "Knowledge", "品德": "Morality", "声望": "Fame",
+                    "资质": "IQ",
+                }
+                field = mapping.get(field, field)
+            if not hasattr(role, field):
+                return 0
+            if setting:
+                value = args[2]
+                cur = getattr(role, field)
+                if isinstance(cur, list):
+                    return 0
+                setattr(role, field, value if isinstance(cur, str) else int(value))
+                from . import types
+
+                types.limit(role)
+                self._store_role(role)
+                return 0
+            return getattr(role, field)
+        if self.save is None:
+            return 0
+        if kind == "item":
+            row = self.save.item_rows.get(index)
+        elif kind == "magic":
+            row = None
+            for i in range(len(self.save.magics)):
+                vals = list(self.save.magics[i].values())
+                if vals and int(vals[0]) == index:
+                    row = self.save.magics[i]
+                    break
+        elif kind == "submap":
+            row = None
+            for i in range(len(self.save.submaps)):
+                info = self.save.submap_info(i)
+                if int(info.get("ID", -1) or -1) == index:
+                    row = self.save.submaps[i]
+                    break
+        else:
+            row = None
+        if row is None:
+            return 0
+        key = str(name)
+        if key not in row:
+            mapping = {
+                "ID": "编号", "Name": "名称", "物品名": "物品名",
+                "Introduction": "物品说明", "MagicID": "练出武功",
+            }
+            key = mapping.get(key, key)
+        if key not in row:
+            return 0
+        if setting:
+            row[key] = args[2]
+            return 0
+        return row[key]
+
+    def _cifa_setrole(self, *args):
+        return self._cifa_get_role_field(*args, kind="role")
+
+    def _cifa_getrole(self, *args):
+        return self._cifa_get_role_field(*args, kind="role")
+
+    def _cifa_getitem(self, *args):
+        return self._cifa_get_role_field(*args, kind="item")
+
+    def _cifa_setitem(self, *args):
+        return self._cifa_get_role_field(*args, kind="item")
+
+    def _cifa_getmagic(self, *args):
+        return self._cifa_get_role_field(*args, kind="magic")
+
+    def _cifa_setmagic(self, *args):
+        return self._cifa_get_role_field(*args, kind="magic")
+
+    def _cifa_getsubmapinfo(self, *args):
+        return self._cifa_get_role_field(*args, kind="submap")
+
+    def _cifa_setsubmapinfo(self, *args):
+        return self._cifa_get_role_field(*args, kind="submap")
+
+    def _cifa_autosave(self):
+        if self.save is not None:
+            try:
+                self.save.save_all(11)
+            except Exception:
+                pass
+        return 0
+
+    def _cifa_shop(self):
+        if self.headless or self.dry_run:
+            return 0
+        return self.open_shop(_random.randrange(5))
+
+    def _cifa_play_music(self, *args):
+        try:
+            from ..core.audio import Audio
+
+            Audio.get_instance().play_music(int(self._iv(args, 0, 0)))
+        except Exception:
+            pass
+        return 0
+
+    def _cifa_play_wave(self, *args):
+        try:
+            from ..core.audio import Audio
+
+            Audio.get_instance().play_sound(int(self._iv(args, 0, 0)))
+        except Exception:
+            pass
+        return 0
+
+    def _cifa_menu(self, *args):
+        arr = args[2] if len(args) >= 3 else []
+        count = self._iv(args, 3, -1) if len(args) >= 4 else -1
+        if not isinstance(arr, (list, tuple)):
+            return 0
+        items = []
+        if count < 0:
+            count = len(arr) - 1
+        for i in range(1, min(len(arr), count + 1)):
+            items.append(str(arr[i]))
+        if not items:
+            return 0
+        if self.headless or self.dry_run:
+            return 1
+        return int(self.choice(items)) + 1
+
+    def _cifa_show_message(self, *args):
+        if self.headless or self.dry_run:
+            return 1
+        text = str(args[0]) if args else ""
+        self.say("", text)
+        return 1
+
+    def _cifa_draw_length(self, *args):
+        if not args:
+            return 0
+        return Font.get_text_draw_size(str(args[0]))
+
+    def _cifa_random(self, *args):
+        lo = int(args[0]) if args else 0
+        hi = int(args[1]) if len(args) > 1 else lo
+        if hi < lo:
+            lo, hi = hi, lo
+        return _random.randint(lo, hi)
+
+    def _cifa_floor(self, *args):
+        import math
+
+        return int(math.floor(float(args[0]))) if args else 0
+
+    def _cifa_to_string(self, *args):
+        if not args:
+            return ""
+        v = args[0]
+        if isinstance(v, float) and v.is_integer():
+            return str(int(v))
+        return str(v)
+
+    def _cifa_setteam(self, *args):
+        return 0 if self.set_team_member(self._iv(args, 0, 0), self._iv(args, 1, -1)) else 0
+
+    def _cifa_getteam(self, *args):
+        return self.get_team_member(self._iv(args, 0, 0))
+
+    def _cifa_equip_item(self, *args):
+        return 0
+
+    def _cifa_exit(self, *args):
+        from ..framework.cifa import CifaExit
+
+        raise CifaExit()
+
+    def call_function(self, name: str, args):
+        low = str(name).lower()
+        args = tuple(args)
+        if low in ("if",):
+            return 0
+        builtin = {
+            "floor": self._cifa_floor,
+            "random": self._cifa_random,
+            "to_string": self._cifa_to_string,
+            "print": lambda *a: 0,
+            "exit": self._cifa_exit,
+        }
+        if low in builtin:
+            return builtin[low](*args)
+        alias = {
+            "talk": self._cifa_talk,
+            "newtalk": self._cifa_talk,
+            "oldtalk": self._cifa_old_talk,
+            "additem": self._cifa_add_item,
+            "additemwithouthint": self._cifa_add_item_no_hint,
+            "modifyevent": self._cifa_modify_event,
+            "isusingitem": lambda *a: 1 if self._iv(a, 0, -1) == int(self.current_item_id) else 0,
+            "askbattle": lambda *a: self._cifa_yes_no("是否戰鬥？"),
+            "trybattle": self._cifa_try_battle,
+            "forceexit": self._cifa_force_exit,
+            "changemainmapmusic": self._cifa_play_music,
+            "askjoin": lambda *a: self._cifa_yes_no("是否讓其加入？"),
+            "join": self._cifa_join,
+            "askrest": lambda *a: self._cifa_yes_no("是否休息？"),
+            "rest": self._cifa_rest,
+            "lightscene": self._cifa_light,
+            "darkscene": self._cifa_dark,
+            "dead": self._cifa_dead,
+            "inteam": self._cifa_in_team,
+            "setsubmaplayerdata": self._cifa_set_submap_layer,
+            "haveitembool": self._cifa_have_item_bool,
+            "oldsetSceneposition": self._cifa_set_scene_position,
+            "oldsetSceneposition".lower(): self._cifa_set_scene_position,
+            "teamisfull": self._cifa_team_is_full,
+            "leaveteam": self._cifa_leave_team,
+            "zeroallmp": self._cifa_zero_all_mp,
+            "setroleusepoison": lambda *a: self._cifa_set_role_field_simple(
+                self._iv(a, 0, 0), "UsePoison", self._iv(a, 1, 0)),
+            "submapviewfromto": lambda *a: 0,
+            "add3eventnum": self._cifa_add_3_event_num,
+            "playanimation": self._cifa_play_animation,
+            "checkrolemorality": self._cifa_check_role_morality,
+            "checkroleattack": self._cifa_check_role_attack,
+            "walkfromto": self._cifa_walk_from_to,
+            "checkenoughmoney": self._cifa_check_enough_money,
+            "oldlearnmagic": self._cifa_old_learn_magic,
+            "addiq": self._cifa_add_iq,
+            "setrolemagic": self._cifa_set_role_magic,
+            "checkrolesexual": self._cifa_check_role_sexual,
+            "addmorality": self._cifa_add_morality,
+            "changesubmappic": self._cifa_change_submap_pic,
+            "opensubmap": self._cifa_open_submap,
+            "settowards": self._cifa_set_towards,
+            "roleadditem": self._cifa_role_add_item,
+            "checkfemaleinteam": self._cifa_check_female,
+            "play2animation": self._cifa_play2_animation,
+            "play3animation": self._cifa_play3_animation,
+            "addspeed": lambda *a: self._cifa_add_stat(
+                self._iv(a, 0, 0), self._iv(a, 1, 0), "Speed", 100),
+            "addmaxmp": lambda *a: self._cifa_add_stat(
+                self._iv(a, 0, 0), self._iv(a, 1, 0), "MaxMP", 999, "MP"),
+            "addattack": lambda *a: self._cifa_add_stat(
+                self._iv(a, 0, 0), self._iv(a, 1, 0), "Attack", 100),
+            "addmaxhp": lambda *a: self._cifa_add_stat(
+                self._iv(a, 0, 0), self._iv(a, 1, 0), "MaxHP", 999, "HP"),
+            "setmptype": self._cifa_set_mp_type,
+            "checkhave5item": self._cifa_check_have5,
+            "showmorality": self._cifa_show_morality,
+            "showfame": self._cifa_show_fame,
+            "openallsubmap": self._cifa_open_all_submap,
+            "checkeventid": self._cifa_check_event_id,
+            "addfame": self._cifa_add_fame,
+            "breakstonegate": self._cifa_break_stone_gate,
+            "fightfortop": self._cifa_fight_for_top,
+            "allleave": self._cifa_all_leave,
+            "checksubmappic": self._cifa_check_submap_pic,
+            "check14booksplaced": self._cifa_check_14_books,
+            "backhome": self._cifa_back_home,
+            "setsexual": lambda *a: self._cifa_set_role_field_simple(
+                self._iv(a, 0, 0), "Sexual", self._iv(a, 1, 0)),
+            "shop": self._cifa_shop,
+            "playmusic": self._cifa_play_music,
+            "playwave": self._cifa_play_wave,
+            "getitemcountinbag": self._cifa_get_item_count,
+            "getitemamount": self._cifa_get_item_count,
+            "autosave": self._cifa_autosave,
+            "runsql": lambda *a: 0,
+            "newtalk": self._cifa_talk,
+            "getitemname": self._cifa_get_item_name,
+            "getrolename": self._cifa_get_role_name,
+            "getsubmapname": self._cifa_get_submap_name,
+            "getmagicname": self._cifa_get_magic_name,
+            "getshopname": lambda *a: "",
+            "gettalk": self._cifa_get_talk,
+            "getrole": self._cifa_getrole,
+            "setrole": self._cifa_setrole,
+            "getitem": self._cifa_getitem,
+            "setitem": self._cifa_setitem,
+            "getmagic": self._cifa_getmagic,
+            "setmagic": self._cifa_setmagic,
+            "getsubmapinfo": self._cifa_getsubmapinfo,
+            "setsubmapinfo": self._cifa_setsubmapinfo,
+            "getshop": lambda *a: 0,
+            "setshop": lambda *a: 0,
+            "getteam": self._cifa_getteam,
+            "setteam": self._cifa_setteam,
+            "getkey": lambda *a: 0,
+            "delay": lambda *a: self.wait(int(a[0])) if a and not self.headless else 0,
+            "drawrect": lambda *a: 0,
+            "drawstring": lambda *a: 0,
+            "drawlength": self._cifa_draw_length,
+            "showmessage": self._cifa_show_message,
+            "menu": self._cifa_menu,
+            "drawmainimage": lambda *a: 0,
+            "drawheadimage": lambda *a: 0,
+            "setmainmapposition": lambda *a: (self.set_main_position(
+                self._iv(a, 0, 0), self._iv(a, 1, 0)), 0)[1],
+            "additem": self._cifa_add_item,
+            "additemwithouthint": self._cifa_add_item_no_hint,
+            "setd": self._cifa_setd,
+            "getd": self._cifa_getd,
+            "sets": self._cifa_set_submap_layer,
+            "gets": self._cifa_get_submap_layer,
+        }
+        # normalized alias keys are lower-case; replace the odd mixed entry above
+        alias.pop("oldsetSceneposition", None)
+        fn = alias.get(low)
+        if fn is not None:
+            return fn(*args)
+        if low.startswith("instruct_"):
+            return 0
+        snake = getattr(self, low, None)
+        if callable(snake):
+            return snake(*args)
+        raise AttributeError(f"unknown host function: {name}")
+
+    def _cifa_set_role_field_simple(self, role_id, field, value):
+        role = self._role(role_id)
+        if role is not None and hasattr(role, field):
+            setattr(role, field, int(value))
+            self._store_role(role)
+        return 0
+
+    def _cifa_walk_from_to(self, *args):
+        x0, y0, x1, y1 = (self._iv(args, i, 0) for i in range(4))
+        if self.sub_scene is None:
+            return 0
+        self.sub_scene.man_x, self.sub_scene.man_y = x1, y1
+        if x1 != x0:
+            self.sub_scene.towards = 1 if x1 > x0 else 2
+        elif y1 != y0:
+            self.sub_scene.towards = 3 if y1 > y0 else 0
+        return 0
+
+    def _cifa_show_morality(self):
+        role = self._role(0)
+        if role is not None and not (self.headless or self.dry_run):
+            self.say("", f"你的道德指數為{role.Morality}")
+        return 0
+
+    def _cifa_show_fame(self):
+        role = self._role(0)
+        if role is not None and not (self.headless or self.dry_run):
+            self.say("", f"你的聲望指數為{role.Fame}")
+        return 0
+
+    def _cifa_break_stone_gate(self):
+        self._cifa_play_animation(-1, 3832 * 2, 3844 * 2)
+        self._cifa_play3_animation(2, 3845 * 2, 3873 * 2, 3, 3874 * 2, 4, 3903 * 2)
+        return 0
+
+    def _cifa_fight_for_top(self):
+        heads = [8, 21, 23, 31, 32, 43, 7, 11, 14, 20, 33, 34, 10, 12, 19, 22,
+                 56, 68, 13, 55, 62, 67, 70, 71, 26, 57, 60, 64, 3, 69]
+        for i in range(15):
+            p = _random.randint(0, 1)
+            self._cifa_old_talk(2854 + i * 2 + p, heads[i * 2 + p],
+                                _random.randint(0, 1) * 4 + _random.randint(0, 1))
+            if not self._cifa_try_battle(102 + i * 2 + p, 0):
+                self._cifa_dead()
+                return 0
+            self._cifa_dark()
+            self._cifa_light()
+            if i % 3 == 2:
+                self._cifa_old_talk(2891, 70, 4)
+                self._cifa_rest()
+                self._cifa_dark()
+                self._cifa_light()
+        for tid in (2884, 2885, 2886, 2887, 2888, 2889):
+            self._cifa_old_talk(tid, 0, 3)
+        self._cifa_add_item(0x8F, 1)
+        return 0
+
+    def _cifa_back_home(self, *args):
+        vals = [self._iv(args, i, 0) for i in range(6)]
+        self._cifa_play2_animation(*vals)
+        self._cifa_force_exit()
+        return 0
+
+    def _cifa_setd(self, *args):
+        sid, eidx, offset, value = (self._iv(args, i, 0) for i in range(4))
+        idx, events, _ = self._event_arrays(sid)
+        if events is not None and 0 <= eidx < 200:
+            base = eidx * 11 + (offset // 2 if offset >= 0 else offset)
+            if 0 <= base < len(events):
+                events[base] = value
+        return 0
+
+    def _cifa_getd(self, *args):
+        sid, eidx, offset = (self._iv(args, i, 0) for i in range(3))
+        idx, events, _ = self._event_arrays(sid)
+        if events is not None and 0 <= eidx < 200:
+            base = eidx * 11 + (offset // 2 if offset >= 0 else offset)
+            if 0 <= base < len(events):
+                return int(events[base])
+        return 0
 
     def wait(self, ms: int):
         time.sleep(max(0, ms) / 1000.0)
