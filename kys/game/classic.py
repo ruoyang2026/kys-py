@@ -817,9 +817,26 @@ class ClassicBattle(Scene):
             self._begin_turn()
 
     # ---------------- input ----------------
+    @staticmethod
+    def _action_keys():
+        from .keyconfig import load_keys, to_event_key
+
+        cfg = load_keys()
+        return {
+            "Light": to_event_key(cfg.Light),
+            "Heavy": to_event_key(cfg.Heavy),
+            "Long": to_event_key(cfg.Long),
+            "Slash": to_event_key(cfg.Slash),
+            "Item": to_event_key(cfg.Item),
+        }
+
     def deal_event(self, e):
+        keys = self._action_keys()
+        block_keys = (ord("e"), keys["Light"], keys["Slash"])
+        confirm_keys = (events.K_RETURN, events.K_SPACE, keys["Light"], keys["Slash"])
+        cancel_keys = (events.K_ESCAPE, keys["Heavy"])
         if e.type == events.EVENT_KEY_UP:
-            if e.key == ord("e"):
+            if e.key in block_keys:
                 self.block_held = False
             return
         if e.type != events.EVENT_KEY_DOWN:
@@ -828,7 +845,7 @@ class ClassicBattle(Scene):
             self.show_status = None
             return
         if self.phase == "timing":
-            if e.key == ord("e"):
+            if e.key in block_keys:
                 if not self.block_held:
                     self.block_held = True
                     frame_count = max(1, self.timing_frame_count)
@@ -850,7 +867,7 @@ class ClassicBattle(Scene):
             return
         if self.winner:
             if self.formal:
-                if e.key in (events.K_ESCAPE, events.K_RETURN, events.K_SPACE):
+                if e.key in cancel_keys or e.key in confirm_keys:
                     self.set_exit(True)
                 return
             if e.key == ord("r"):
@@ -869,7 +886,7 @@ class ClassicBattle(Scene):
         if e.key in (ord("1"), ord("2"), ord("3")):
             self.speed_mult = {ord("1"): 1.0, ord("2"): 2.0, ord("3"): 4.0}[e.key]
             return
-        if e.key == events.K_ESCAPE:
+        if e.key in cancel_keys:
             if self.phase in ("menu", "move", "magic_menu", "item_menu", "target"):
                 if self.phase == "menu":
                     self.set_exit(True)
@@ -889,39 +906,45 @@ class ClassicBattle(Scene):
                     self.phase = "menu"
             return
         if self.phase == "menu":
-            if e.key == events.K_UP:
+            if e.key == events.K_UP or e.key == keys["Long"]:
                 self.menu_index = (self.menu_index - 1) % len(self.menu_items)
-            elif e.key == events.K_DOWN:
+            elif e.key == events.K_DOWN or e.key == keys["Heavy"]:
                 self.menu_index = (self.menu_index + 1) % len(self.menu_items)
-            elif e.key in (events.K_RETURN, events.K_SPACE):
+            elif e.key in confirm_keys:
                 self._choose_menu()
+            elif e.key == keys["Item"]:
+                for i, kind in enumerate(self.menu_actions):
+                    if kind in (ActionKind.DRUG, ActionKind.HIDDEN_WEAPON):
+                        self.menu_index = i
+                        self._choose_menu()
+                        break
         elif self.phase == "magic_menu":
-            if e.key == events.K_UP:
+            if e.key == events.K_UP or e.key == keys["Long"]:
                 self.magic_index = (self.magic_index - 1) % len(self.magic_options)
-            elif e.key == events.K_DOWN:
+            elif e.key == events.K_DOWN or e.key == keys["Heavy"]:
                 self.magic_index = (self.magic_index + 1) % len(self.magic_options)
-            elif e.key in (events.K_RETURN, events.K_SPACE):
+            elif e.key in confirm_keys:
                 self._choose_magic()
         elif self.phase == "item_menu":
-            if e.key == events.K_UP:
+            if e.key == events.K_UP or e.key == keys["Long"]:
                 self.item_index = (self.item_index - 1) % len(self.item_options)
-            elif e.key == events.K_DOWN:
+            elif e.key == events.K_DOWN or e.key == keys["Heavy"]:
                 self.item_index = (self.item_index + 1) % len(self.item_options)
-            elif e.key in (events.K_RETURN, events.K_SPACE):
+            elif e.key in confirm_keys:
                 self._choose_item()
         elif self.phase == "move":
             if e.key in (events.K_LEFT, events.K_UP):
                 self.cursor = (self.cursor - 1) % len(self.cells)
             elif e.key in (events.K_RIGHT, events.K_DOWN):
                 self.cursor = (self.cursor + 1) % len(self.cells)
-            elif e.key in (events.K_RETURN, events.K_SPACE):
+            elif e.key in confirm_keys:
                 self._confirm_move()
         elif self.phase == "target":
             if e.key in (events.K_LEFT, events.K_UP):
                 self.cursor = (self.cursor - 1) % len(self.cells)
             elif e.key in (events.K_RIGHT, events.K_DOWN):
                 self.cursor = (self.cursor + 1) % len(self.cells)
-            elif e.key in (events.K_RETURN, events.K_SPACE):
+            elif e.key in confirm_keys:
                 self._confirm_target()
 
     # ---------------- drawing ----------------

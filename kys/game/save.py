@@ -75,9 +75,35 @@ ITEM_FIELDS = ["ID", "Name", "Introduction"]
 MAGIC_FIELDS = ["ID", "Name"]
 
 
+SUBMAP_COLUMNS = [
+    "编号", "名称", "出门音乐", "进门音乐", "跳转场景", "进入条件",
+    "外景入口X1", "外景入口Y1", "外景入口X2", "外景入口Y2",
+    "入口X", "入口Y", "出口X1", "出口X2", "出口X3", "出口Y1", "出口Y2", "出口Y3",
+    "跳转X", "跳转Y", "跳转返还X", "跳转返还Y",
+]
+
+
 class Save:
     def __init__(self, game_dir: str):
+        self.game_dir = game_dir
         self.dir = os.path.join(game_dir, "save")
+        self.zip_save = True
+        try:
+            ini = os.path.join(game_dir, "config", "kysmod.ini")
+            if os.path.exists(ini):
+                section = ""
+                with open(ini, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("[") and line.endswith("]"):
+                            section = line[1:-1].strip().lower()
+                        elif section == "game" and "=" in line:
+                            key, value = line.split("=", 1)
+                            if key.strip().lower() == "zip_save":
+                                self.zip_save = int(value.strip() or "1") != 0
+        except Exception:
+            self.zip_save = True
+        self._loaded_zipped = True
         self.conn: sqlite3.Connection | None = None
         self.base = BaseInfo()
         self.roles: list[dict] = []
@@ -115,11 +141,14 @@ class Save:
             data = self.zip_entries[name]
             conn = sqlite3.connect(":memory:")
             conn.deserialize(data)
+            self._loaded_zipped = True
         else:
             db = self.slot_database(number)
             if not os.path.exists(db) or os.path.getsize(db) == 0:
                 return False
-            conn = sqlite3.connect(db)
+            conn = sqlite3.connect(":memory:")
+            conn.deserialize(open(db, "rb").read())
+            self._loaded_zipped = False
             layers = os.path.join(self.dir, "allsin.grp" if number == 0 else f"s{number}.grp")
             events = os.path.join(self.dir, "alldef.grp" if number == 0 else f"d{number}.grp")
             if os.path.exists(layers):
@@ -129,6 +158,10 @@ class Save:
         self.conn = conn
         self.slot = number
         raw = self.zip_entries.get("story.json")
+        if raw is None and not self._loaded_zipped:
+            sidecar = os.path.join(self.dir, f"{number}.story.json")
+            if os.path.exists(sidecar):
+                raw = open(sidecar, "rb").read()
         if raw:
             try:
                 self.story = json.loads(raw.decode("utf-8"))
@@ -165,6 +198,17 @@ class Save:
         self.shops = self._rows("shop")
         self._build_indexes()
         self._load_submap_arrays()
+        if not self._loaded_zipped and self.zip_save:
+            try:
+                self.write(number, base=self.base, bag=self.bag,
+                           roles=self.role_list, shops=self.shop_list,
+                           items=self.items, magics=self.magics,
+                           submaps=self.submaps,
+                           submap_layers=self.submap_layers,
+                           submap_events=self.submap_events,
+                           story=self.story)
+            except Exception:
+                pass
         return True
 
     @staticmethod
@@ -185,24 +229,39 @@ class Save:
         for r in self.items:
             vals = list(r.values())
             if len(vals) >= 2:
-                name = str(vals[1])
-                texts = [v for v in vals[2:] if isinstance(v, str) and len(v) > 1]
-                intro = max(texts, key=len) if texts else ""
-                self.item_index[int(vals[0])] = (name, intro)
-                self.item_rows[int(vals[0])] = r
+                iid = int(r.get("编号", vals[0]))
+                name = str(r.get("物品名", vals[1]))
+                if "物品说明" in r:
+                    intro = str(r.get("物品说明", "") or "")
+                else:
+                    texts = [v for v in vals[2:] if isinstance(v, str) and len(v) > 1]
+                    intro = max(texts, key=len) if texts else ""
+                self.item_index[iid] = (name, intro)
+                self.item_rows[iid] = r
         self.magic_index = {}
         for r in self.magics:
             vals = list(r.values())
             if len(vals) >= 2:
-                self.magic_index[int(vals[0])] = str(vals[1])
+                mid = int(r.get("编号", vals[0]))
+                self.magic_index[mid] = str(r.get("名称", vals[1]))
         self.shop_list = []
         for r in self.shops:
             vals = list(r.values())
-            if len(vals) >= 15:
+            if len(vals) >= 15 or all(f"物品编号{i}" in r for i in range(1, 6)):
+                def sv(name, fallback):
+                    raw = r.get(name, fallback)
+                    try:
+                        return int(raw or 0)
+                    except (TypeError, ValueError):
+                        return 0
+
                 self.shop_list.append({
-                    "items": [int(vals[i]) for i in range(5)],
-                    "total": [int(vals[5 + i]) for i in range(5)],
-                    "price": [int(vals[10 + i]) for i in range(5)],
+                    "items": [sv(f"物品编号{i}", vals[i - 1] if i - 1 < len(vals) else 0)
+                              for i in range(1, 6)],
+                    "total": [sv(f"物品总量{i}", vals[5 + i - 1] if 4 + i < len(vals) else 0)
+                              for i in range(1, 6)],
+                    "price": [sv(f"物品价格{i}", vals[10 + i - 1] if 9 + i < len(vals) else 0)
+                              for i in range(1, 6)],
                 })
 
     def item_name(self, item_id: int) -> str:
@@ -263,6 +322,14 @@ class Save:
             row["使用人"] = int(user_id)
 
     MONEY_ITEM_ID = 174
+
+    def money_item_id(self) -> int:
+        try:
+            from .rules import Rules
+
+            return int(Rules.get().money_item_id)
+        except Exception:
+            return int(self.MONEY_ITEM_ID)
 
     def special_item(self, key: str, default: int) -> int:
         try:
@@ -325,9 +392,10 @@ class Save:
     def spend_money(self, amount: int) -> bool:
         if amount <= 0:
             return True
-        if self.bag_count(self.MONEY_ITEM_ID) < amount:
+        money_id = self.money_item_id()
+        if self.bag_count(money_id) < amount:
             return False
-        return self.remove_item(self.MONEY_ITEM_ID, amount)
+        return self.remove_item(money_id, amount)
 
     def _load_submap_arrays(self):
         layers = self.zip_entries.get("s1.grp")
@@ -376,10 +444,14 @@ class Save:
     def submap_info(self, index: int) -> dict:
         if not (0 <= index < len(self.submaps)):
             return {}
-        values = list(self.submaps[index].values())
+        row = self.submaps[index]
+        values = list(row.values())
         info = {}
         for i, name in enumerate(self.SUBMAP_FIELDS):
-            info[name] = values[i] if i < len(values) else 0
+            if SUBMAP_COLUMNS[i] in row:
+                info[name] = row.get(SUBMAP_COLUMNS[i], 0)
+            else:
+                info[name] = values[i] if i < len(values) else 0
         return info
 
     def write(self, slot: int, base: BaseInfo | None = None, bag=None, roles=None,
@@ -433,9 +505,14 @@ class Save:
                 if cols and rowids:
                     sets = ",".join(f'"{c}"=?' for c in cols)
                     for rid, shop in zip(rowids, shops):
-                        values = list(shop["items"]) + list(shop["total"]) + list(shop["price"])
+                        vmap = {}
+                        for i in range(5):
+                            vmap[f"物品编号{i + 1}"] = int(shop["items"][i])
+                            vmap[f"物品总量{i + 1}"] = int(shop["total"][i])
+                            vmap[f"物品价格{i + 1}"] = int(shop["price"][i])
+                        values = [vmap.get(c, 0) for c in cols]
                         conn.execute(f"update shop set {sets} where rowid=?",
-                                     tuple(values[:len(cols)]) + (rid,))
+                                     tuple(values) + (rid,))
             for table, rows in (("item", items), ("magic", magics), ("submap", submaps)):
                 if rows is None:
                     continue
@@ -457,6 +534,38 @@ class Save:
         except sqlite3.Error:
             return False
 
+        os.makedirs(self.dir, exist_ok=True)
+        if not self.zip_save:
+            try:
+                db_path = self.slot_database(slot)
+                tmp_db = db_path + ".tmp"
+                with open(tmp_db, "wb") as f:
+                    f.write(data)
+                os.replace(tmp_db, db_path)
+                if submap_layers is not None:
+                    layer_path = os.path.join(
+                        self.dir, "allsin.grp" if slot == 0 else f"s{slot}.grp")
+                    blob = b"".join(layer.tobytes() for sub in submap_layers for layer in sub)
+                    tmp_l = layer_path + ".tmp"
+                    with open(tmp_l, "wb") as f:
+                        f.write(blob)
+                    os.replace(tmp_l, layer_path)
+                if submap_events is not None:
+                    event_path = os.path.join(
+                        self.dir, "alldef.grp" if slot == 0 else f"d{slot}.grp")
+                    blob = b"".join(arr.tobytes() for arr in submap_events)
+                    tmp_e = event_path + ".tmp"
+                    with open(tmp_e, "wb") as f:
+                        f.write(blob)
+                    os.replace(tmp_e, event_path)
+                if story is not None:
+                    sidecar = os.path.join(self.dir, f"{slot}.story.json")
+                    with open(sidecar, "w", encoding="utf-8") as f:
+                        json.dump(story, f, ensure_ascii=False)
+                self._loaded_zipped = False
+                return True
+            except OSError:
+                return False
         archive = self.slot_archive(slot)
         entries: dict[str, bytes] = {}
         if os.path.exists(archive):
@@ -483,6 +592,7 @@ class Save:
             os.replace(tmp, archive)
         except OSError:
             return False
+        self._loaded_zipped = True
         return True
 
     def save_all(self, slot: int, story=None) -> bool:

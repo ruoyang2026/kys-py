@@ -124,6 +124,34 @@ class StoryManager:
                 return True
         return False
 
+    def call_leave_event(self, role_id: int) -> bool:
+        if os.environ.get("KYS_NO_STORY"):
+            return False
+        role_id = int(role_id)
+        ran = False
+        for trigger in self.triggers:
+            if trigger.get("trigger") != "leave":
+                continue
+            if "role" in trigger:
+                try:
+                    if int(trigger.get("role")) != role_id:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            if "map" in trigger:
+                area = trigger.get("map") or {}
+                if area.get("type") == "submap" and self.main_scene is None:
+                    pass
+            script = trigger.get("script", "")
+            if script and self.run_script(script, None):
+                ran = True
+        if ran and self.save is not None:
+            try:
+                self._persist()
+            except Exception:
+                pass
+        return ran
+
     def on_submap_enter(self, sub_scene):
         submap_id = int(sub_scene.info.get("ID", -1))
         for trigger in self.triggers:

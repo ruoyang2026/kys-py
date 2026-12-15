@@ -47,263 +47,464 @@ class UIPanel:
         return False
 
 
-class StatusPanel(UIPanel):
-    def __init__(self, save):
-        super().__init__(save, "状态")
-        self.members = [i for i, t in enumerate(save.base.Team) if t >= 0]
 
-    def _role(self):
-        if not self.members:
-            return None
-        idx = self.members[self.index % len(self.members)]
-        return self.save.role_by_id.get(int(self.save.base.Team[idx]))
+
+
+
+
+
+class ItemModal(RunNode):
+    """Runs a fixed-role ItemPanel as a modal UI (UIStatus::uiitem_for_role)."""
+
+    def __init__(self, panel):
+        super().__init__()
+        self.panel = panel
+        self.full_window_ = 1
 
     def draw(self):
-        self.draw_bg()
-        if not self.members:
-            Font.get_instance().draw("队伍为空", 24, self.x + 40, self.y + 90)
-            return
-        role = self._role()
-        if not role:
-            return
-        tm = TextureManager.get_instance()
-        tm.render_texture("head", int(role.get("HeadID", 0)), self.x + 40, self.y + 90,
-                          RenderInfo(), 160, 160)
-        x = self.x + 230
-        y = self.y + 90
-        Font.get_instance().draw(f"{role.get('Name', '')}  等级 {role.get('Level', 0)}", 28, x, y,
-                                 (255, 230, 170, 255))
-        lines = [
-            f"生命 {role.get('HP', 0)} / {role.get('MaxHP', 0)}",
-            f"内力 {role.get('MP', 0)} / {role.get('MaxMP', 0)}",
-            f"攻击 {role.get('Attack', 0)}   防御 {role.get('Defence', 0)}   轻功 {role.get('Speed', 0)}",
-            f"拳掌 {role.get('Fist', 0)}   御剑 {role.get('Sword', 0)}   耍刀 {role.get('Knife', 0)}",
-            f"特殊 {role.get('Unusual', 0)}   暗器 {role.get('HiddenWeapon', 0)}   医毒 {role.get('Medicine', 0)}",
-            f"用毒 {role.get('UsePoison', 0)}   解毒 {role.get('Detoxification', 0)}   抗毒 {role.get('AntiPoison', 0)}",
-            f"资质 {role.get('IQ', 0)}   品德 {role.get('Morality', 0)}   声望 {role.get('Fame', 0)}",
-        ]
-        for i, text in enumerate(lines):
-            Font.get_instance().draw(text, 22, x, y + 44 + i * 30)
-        from .types import MAX_MAGIC_LEVEL_INDEX
+        self.panel.draw()
 
-        magics = []
-        for i in range(10):
-            mid = _opt_int(role.get(f"MagicID{i}", -1))
-            lv = _opt_int(role.get(f"MagicLevel{i}", 0), 0)
-            if mid > 0 and mid in self.save.magic_index:
-                level_index = max(0, min(MAX_MAGIC_LEVEL_INDEX, int(lv / 100)))
-                magics.append(f"{self.save.magic_name(mid)}{level_index + 1}")
-        Font.get_instance().draw("武功：" + ("  ".join(magics) if magics else "无"), 22,
-                                 x, y + 44 + len(lines) * 30)
-        equip_lines = []
-        for label, key in (("修炼", "PracticeItem"), ("武器", "Equip0"), ("防具", "Equip1")):
-            iid = _opt_int(role.get(key, -1))
-            if iid >= 0 and iid in self.save.item_index:
-                equip_lines.append(f"{label}: {self.save.item_name(iid)}")
-        Font.get_instance().draw("  ".join(equip_lines), 20, x,
-                                 y + 44 + len(lines) * 30 + 30,
-                                 (220, 220, 200, 255))
-        Font.get_instance().draw(f"{self.index + 1}/{len(self.members)}  ↑↓ 切换", 20,
-                                 self.x + self.w - 220, self.y + self.h - 36, (180, 220, 255, 255))
-
-    def handle_key(self, key: int) -> bool:
-        if key == events.K_UP:
-            self.index = (self.index - 1) % max(1, len(self.members))
-            return True
-        if key == events.K_DOWN:
-            self.index = (self.index + 1) % max(1, len(self.members))
-            return True
-        return False
+    def deal_event(self, e):
+        if e.type == events.EVENT_KEY_DOWN:
+            if e.key == events.K_ESCAPE:
+                self.exit_with_result(-1 if self.panel.result < 0 else self.panel.result)
+                return
+            self.panel.handle_key(e.key)
+        elif e.type in (events.EVENT_MOUSE_BUTTON_UP, events.EVENT_MOUSE_BUTTON_DOWN):
+            inside, ux, uy = Engine.get_instance().window_to_ui_space(e.x, e.y, False)
+            if inside:
+                self.panel.handle_mouse(e, ux, uy)
+        if self.panel.result >= 0:
+            self.exit_with_result(self.panel.result)
 
 
-ITEM_TYPE_NAMES = {0: "剧情", 1: "装备", 2: "秘籍", 3: "药品", 4: "属性"}
 
 
-class ItemPanel(UIPanel):
-    def __init__(self, save, slot: int = -1):
-        super().__init__(save, "物品")
-        self.slot = slot
-        self.entries = []
+class StatusPanel(UIPanel):
+    """Ported from src/UIStatus.cpp."""
+
+    def __init__(self, save):
+        super().__init__(save, "状态")
+        self.x = 300
+        self.y = 0
+        self.w = 960
+        self.h = 710
         self.index = 0
-        self.offset = 0
-        self.member = 0
-        self.members = [i for i, t in enumerate(save.base.Team) if int(t) >= 0]
+        self.menu_index = 0
+        self.chooser = None
+        self.pending_action = None
+        self.submenu = None
+        self.submenu_kind = ""
+        self.submenu_title = ""
+        self.submenu_index = 0
+        self.submenu_data = []
         self.message = ""
-        self.used_item_id = None
-        self._rebuild()
+        self.show_random_properties = False
+
+    def _member_ids(self):
+        return [int(t) for t in self.save.base.Team if int(t) >= 0]
 
     def _role_id(self):
-        if not self.members:
+        members = self._member_ids()
+        if not members:
             return None
-        idx = self.members[self.member % len(self.members)]
-        return int(self.save.base.Team[idx])
+        self.index %= len(members)
+        return members[self.index]
 
     def _role_state(self):
         rid = self._role_id()
-        if rid is None:
-            return None
-        return self.save.role_state(rid)
+        return self.save.role_state(rid) if rid is not None else None
 
-    def _item(self):
-        if not self.entries:
-            return None, None
-        _, item_id, _ = self.entries[self.index]
-        item = self.save.item_def(item_id)
-        if item is None:
-            return None, None
-        from .types import ItemState
+    def _actions(self, role) -> list[str]:
+        actions = []
+        if role.Medicine > 0:
+            actions.append("medicine")
+        if role.Detoxification > 0:
+            actions.append("detox")
+        if int(role.ID) != 0:
+            actions.append("leave")
+        if int(role.ID) == 0:
+            actions.extend(["magic0", "magic1", "magic2", "magic3", "equip_item"])
+        actions.extend(["equip0", "equip1", "book"])
+        return actions
 
-        return item, ItemState(item, user=self.save.item_user(item_id))
+    def _action_index(self, role) -> int:
+        actions = self._actions(role)
+        if not actions:
+            self.menu_index = 0
+            return -1
+        self.menu_index %= len(actions)
+        return self.menu_index
 
-    def _rebuild(self):
-        self.entries = [(i, int(iid), int(cnt)) for i, (iid, cnt) in enumerate(self.save.bag)
-                        if int(iid) >= 0 and int(cnt) > 0]
-        if self.entries:
-            self.index %= len(self.entries)
-        else:
-            self.index = 0
+    def _write_role(self, role):
+        self.save.write_role_state(role)
 
-    def _consume(self, item_id: int, count: int = 1):
-        self.save.remove_item(item_id, count)
-        self._rebuild()
+    @staticmethod
+    def _color1(value: int, max_value: int):
+        if value >= max_value * 0.9:
+            return (255, 90, 60, 255)
+        if value >= max_value * 0.8:
+            return (255, 165, 79, 255)
+        if value >= max_value * 0.7:
+            return (255, 255, 50, 255)
+        if value < 0:
+            return (208, 152, 208, 255)
+        return (255, 255, 255, 255)
 
-    def _apply(self) -> bool:
+    @staticmethod
+    def _color2(value: int):
+        if value > 0:
+            return (255, 90, 60, 255)
+        if value < 0:
+            return (208, 152, 208, 255)
+        return (255, 255, 255, 255)
+
+    def _execute(self, action: str):
         from . import types
 
-        if not self.entries:
-            return False
-        item, item_state = self._item()
-        if item is None:
-            self.message = "物品数据不存在"
-            return False
-        item_type = int(item.ItemType)
-        if item_type == 0:
-            self.used_item_id = int(item.ID)
-            self.result = 1000 + int(item.ID)
-            return True
-        if item_type == 4:
-            self.message = ""
-            return True
         role = self._role_state()
         if role is None:
-            self.message = "队伍为空"
-            return False
-        if not types.can_use_item(role, item):
-            self.message = f"{role.Name} 无法使用 {item.Name}"
-            return False
-        if item_type == 3:
-            before = role.Name
-            types.use_item(role, item)
-            self.save.write_role_state(role)
-            self._consume(int(item.ID), 1)
-            self.message = f"{before} 使用了 {item.Name}"
-            return True
-        if item_type in (1, 2):
-            role_cache = {int(role.ID): role}
-            item_cache = {int(item.ID): item_state}
+            return
+        if action in ("medicine", "detox"):
+            self.pending_action = action
+            self.chooser = TeamMenu(self.save, None, mode=0)
+            return
+        if action == "leave":
+            from .story import StoryManager
 
-            def get_role(role_id):
-                role_id = int(role_id)
-                if role_id < 0:
-                    return None
-                if role_id not in role_cache:
-                    state = self.save.role_state(role_id)
-                    if state is None:
-                        return None
-                    role_cache[role_id] = state
-                return role_cache[role_id]
+            sm = StoryManager.instance()
+            ran = False
+            if hasattr(sm, "call_leave_event"):
+                try:
+                    ran = sm.call_leave_event(int(role.ID))
+                except Exception:
+                    ran = False
+            if not ran:
+                team = self.save.base.Team
+                for i in range(1, 6):
+                    if int(team[i]) == int(role.ID):
+                        for j in range(i, 5):
+                            team[j] = team[j + 1]
+                        team[5] = -1
+                        break
+                saver = getattr(self.save, "save_all", None)
+                if callable(saver):
+                    saver(self.save.slot if int(getattr(self.save, "slot", -1)) >= 0 else 0)
+                self.message = f"{role.Name} 已离队"
+            return
+        if action.startswith("magic"):
+            self.submenu_kind = "magic"
+            self.submenu_title = f"选择武學 {action[-1]}"
+            self.submenu_data = []
+            for mid in role.MagicID:
+                if int(mid) > 0:
+                    magic = self.save.magic_def(int(mid))
+                    if magic is not None:
+                        self.submenu_data.append(
+                            (int(mid), magic.Name, role.get_magic_level_index(int(mid)) + 1))
+            self.submenu = True
+            self.submenu_index = 0
+            return
+        if action == "equip_item":
+            self.submenu_kind = "equip_item"
+            self.submenu_title = "選擇裝備物品"
+            self.submenu_data = []
+            for iid, cnt in self.save.bag:
+                iid, cnt = int(iid), int(cnt)
+                if iid < 0 or cnt <= 0:
+                    continue
+                item = self.save.item_def(iid)
+                if item is not None and int(item.ItemType) == 4:
+                    self.submenu_data.append((iid, item.Name, cnt))
+            self.submenu = True
+            self.submenu_index = 0
+            return
+        force_map = {"equip0": {1}, "equip1": {2}, "book": {5, 6, 7, 8, 9}}
+        if action in force_map:
+            panel = ItemPanel(self.save, getattr(self.save, "slot", -1), role_id=int(role.ID))
+            panel.force_item_type = set(force_map[action])
+            panel.focus = 1
+            panel._check_current_item()
+            modal = ItemModal(panel)
+            modal.run()
+            if panel.used_item_id is not None:
+                item = self.save.item_def(int(panel.used_item_id))
+                if item is not None:
+                    self.message = f"{role.Name} 已裝備 {item.Name}"
 
-            def get_item(item_id):
-                item_id = int(item_id)
-                if item_id < 0:
-                    return None
-                if item_id not in item_cache:
-                    base = self.save.item_def(item_id)
-                    if base is None:
-                        return None
-                    item_cache[item_id] = types.ItemState(
-                        base, user=self.save.item_user(item_id))
-                return item_cache[item_id]
+    def _after_chooser(self):
+        chooser = self.chooser
+        if chooser is None or not chooser.done:
+            return
+        self.chooser = None
+        action = self.pending_action
+        self.pending_action = None
+        if chooser.cancelled or chooser.role_id is None or action is None:
+            return
+        actor = self._role_state()
+        target = self.save.role_state(chooser.role_id)
+        if actor is None or target is None:
+            return
+        from . import types
 
-            types.equip(role, item_state, get_role, get_item)
-            for role_id, state in role_cache.items():
-                self.save.write_role_state(state)
-            for item_id, proxy in item_cache.items():
-                self.save.set_item_user(item_id, proxy.User)
-            self._rebuild()
-            verb = "装备" if item_type == 1 else "修炼"
-            self.message = f"{role.Name} {verb}了 {item.Name}"
-            return True
-        return False
+        if action == "medicine":
+            types.medicine(actor, target)
+            self.message = f"{target.Name} 接受了 {actor.Name} 的醫療"
+        elif action == "detox":
+            types.detoxification(actor, target)
+            self.message = f"{target.Name} 接受了 {actor.Name} 的解毒"
+        self._write_role(target)
+
+    def _after_submenu(self):
+        if not self.submenu:
+            return
+        self.submenu = None
+        role = self._role_state()
+        if role is None or not self.submenu_data:
+            return
+        data = self.submenu_data[self.submenu_index]
+        if self.submenu_kind == "magic":
+            magic_id = int(data[0])
+            actions = self._actions(role)
+            idx = self._action_index(role)
+            action = actions[idx] if idx >= 0 else ""
+            if action.startswith("magic"):
+                for i in range(4):
+                    if int(role.EquipMagic[i]) == magic_id:
+                        role.EquipMagic[i] = -1
+                role.EquipMagic[int(action[-1])] = magic_id
+                self._write_role(role)
+        elif self.submenu_kind == "equip_item":
+            role.EquipItem = int(data[0])
+            self._write_role(role)
+
+    def _draw_slot(self, x, y, item, details=None):
+        font = Font.get_instance()
+        tm = TextureManager.get_instance()
+        if item is None:
+            tm.render_texture("title", 127, x, y, RenderInfo(), 64, 64)
+            return
+        tm.render_texture("item", int(item.ID), x, y, RenderInfo(), 64, 64)
+        font.draw(item.Name, 22, x + 90, y, (255, 215, 0, 255))
+        if details:
+            for i, (text, color) in enumerate(details):
+                font.draw(text, 18, x + 90, y + 25 + i * 20, color)
 
     def draw(self):
-        self.draw_bg()
-        tm = TextureManager.get_instance()
-        if not self.entries:
-            Font.get_instance().draw("背包为空", 24, self.x + 40, self.y + 90)
+        self.nine.draw((self.x, self.y, self.w, self.h))
+        if self.chooser is not None:
+            self.chooser.draw(self.x, self.y, self.w, self.h)
             return
-        visible = 8
-        if self.index < self.offset:
-            self.offset = self.index
-        if self.index >= self.offset + visible:
-            self.offset = self.index - visible + 1
-        for row in range(visible):
-            pos = self.offset + row
-            if pos >= len(self.entries):
-                break
-            item_id, count = self.entries[pos][1], self.entries[pos][2]
-            y = self.y + 90 + row * 46
-            if pos == self.index:
-                Engine.get_instance().fill_color((90, 70, 20, 170),
-                                                 self.x + 30, y - 4, self.w - 60, 44)
-            tm.render_texture("item", item_id, self.x + 40, y, RenderInfo(), 40, 40)
-            item = self.save.item_def(item_id)
-            type_name = ITEM_TYPE_NAMES.get(int(item.ItemType), "?") if item else "?"
-            Font.get_instance().draw(self.save.item_name(item_id), 22, self.x + 100, y + 4)
-            Font.get_instance().draw(f"[{type_name}]", 20, self.x + 430, y + 6)
-            Font.get_instance().draw(f"x{count}", 22, self.x + 560, y + 4)
-        item, item_state = self._item()
+        font = Font.get_instance()
+        tm = TextureManager.get_instance()
+        eng = Engine.get_instance()
         role = self._role_state()
-        target = role.Name if role else "无"
-        if item is not None:
-            from . import types
+        if role is None:
+            font.draw("隊伍為空", 24, self.x + 40, self.y + 90)
+            return
+        from . import types
+        from .types import INT_MAX, max_values
 
-            usable = role is not None and types.can_use_item(role, item)
-            info = (f"{item.Name}  [{ITEM_TYPE_NAMES.get(int(item.ItemType), '?')}]  "
-                    f"目标: {target}")
-            Font.get_instance().draw(info, 22, self.x + 30, self.y + self.h - 130,
-                                     (255, 230, 170, 255))
-            if int(item.ItemType) in (1, 2, 3):
-                state = "可使用" if usable else "不可使用"
-                Font.get_instance().draw(state, 20, self.x + self.w - 160,
-                                         self.y + self.h - 128,
-                                         (160, 255, 160, 255) if usable else (255, 140, 140, 255))
-            Font.get_instance().draw(item.Introduction, 20,
-                                     self.x + 30, self.y + self.h - 98, (220, 220, 200, 255))
+        x, y = self.x, self.y
+        white = (255, 255, 255, 255)
+        gold = (255, 215, 0, 255)
+        ability = (255, 250, 205, 255)
+        red = (255, 90, 60, 255)
+        purple = (208, 152, 208, 255)
+        magic_color = (236, 200, 40, 255)
+        limits = max_values()
+        tm.render_texture("head", int(role.HeadID), x + 10, y + 20, RenderInfo(), 160, 160)
+        fx, fy = x + 200, y + 50
+        font.draw(role.Name, 30, fx - 10, fy, gold)
+        font.draw("等級", 22, fx, fy + 50, ability)
+        font.draw(f"{role.Level:5d}", 22, fx + 66, fy + 50, white)
+        font.draw("經驗", 22, fx, fy + 75, ability)
+        font.draw(f"{role.Exp:5d}", 22, fx + 66, fy + 75, white)
+        font.draw("升級", 22, fx, fy + 100, ability)
+        exp_up = types.get_level_up_exp(role)
+        font.draw(f"{exp_up:6d}" if exp_up != INT_MAX else "------", 22,
+                  fx + 55, fy + 100, white)
+        for label, lx, vx, value, mdef in (
+            ("生命", fx + 175, fx + 219, role.HP, fx + 285),
+        ):
+            pass
+        font.draw("生命", 22, fx + 175, fy + 50, ability)
+        font.draw(f"{max(0, role.HP):5d}/", 22, fx + 219, fy + 50, white)
+        font.draw(f"{role.MaxHP:5d}", 22, fx + 285, fy + 50, white)
+        font.draw("內力", 22, fx + 175, fy + 75, ability)
+        mp_color = purple if role.MPType == 0 else (magic_color if role.MPType == 1 else white)
+        font.draw(f"{role.MP:5d}/", 22, fx + 219, fy + 75, mp_color)
+        font.draw(f"{role.MaxMP:5d}", 22, fx + 285, fy + 75, mp_color)
+        font.draw("體力", 22, fx + 175, fy + 100, ability)
+        font.draw(f"{role.PhysicalPower:5d}/", 22, fx + 219, fy + 100, white)
+        font.draw(f"{100:5d}", 22, fx + 285, fy + 100, white)
+
+        ax, ay = x + 20, y + 200
+        font.draw("攻擊", 22, ax, ay, ability)
+        font.draw(f"{role.Attack:5d}", 22, ax + 44, ay,
+                  self._color1(role.Attack, limits["Attack"]))
+        font.draw("防禦", 22, ax + 200, ay, ability)
+        font.draw(f"{role.Defence:5d}", 22, ax + 244, ay,
+                  self._color1(role.Defence, limits["Defence"]))
+        font.draw("輕功", 22, ax + 400, ay, ability)
+        font.draw(f"{role.Speed:5d}", 22, ax + 444, ay,
+                  self._color1(role.Speed, limits["Speed"]))
+        if self.show_random_properties:
+            font.draw("資質", 22, ax + 600, ay, ability)
+            font.draw(f"{role.IQ:5d}", 22, ax + 644, ay, white)
+        font.draw("醫療", 22, ax, ay + 25, ability)
+        font.draw(f"{role.Medicine:5d}", 22, ax + 44, ay + 25,
+                  self._color1(role.Medicine, limits["Medicine"]))
+        font.draw("解毒", 22, ax + 200, ay + 25, ability)
+        font.draw(f"{role.Detoxification:5d}", 22, ax + 244, ay + 25,
+                  self._color1(role.Detoxification, limits["Detoxification"]))
+        font.draw("用毒", 22, ax + 400, ay + 25, ability)
+        font.draw(f"{role.UsePoison:5d}", 22, ax + 444, ay + 25,
+                  self._color1(role.UsePoison, limits["UsePoison"]))
+        if self.show_random_properties:
+            font.draw("體質", 22, ax + 600, ay + 25, ability)
+            font.draw(f"{role.IncLife:5d}", 22, ax + 644, ay + 25, white)
+
+        sx, sy = x + 20, y + 270
+        font.draw("技能", 25, sx - 10, sy, gold)
+        for i, (label, attr) in enumerate((
+            ("拳掌", "Fist"), ("御劍", "Sword"), ("耍刀", "Knife"),
+            ("特殊", "Unusual"), ("暗器", "HiddenWeapon"),
+        )):
+            value = int(getattr(role, attr))
+            font.draw(label, 22, sx, sy + 30 + i * 25, ability)
+            font.draw(f"{value:5d}", 22, sx + 44, sy + 30 + i * 25,
+                      self._color1(value, limits[attr]))
+
+        mx, my = x + 220, y + 270
+        font.draw("武學", 25, mx - 10, my, gold)
+        for i in range(10):
+            mx1 = mx + (i % 2) * 200
+            my1 = my + 30 + (i // 2) * 25
+            mid = _opt_int(role.MagicID[i])
+            magic = self.save.magic_def(mid) if mid > 0 else None
+            if magic is not None:
+                font.draw(magic.Name, 22, mx1, my1, ability)
+                level = role.get_role_magic_level_index(i) + 1
+                font.draw(f"{level:3d}", 22, mx1 + 100, my1, red if level > 9 else purple)
+
+        bx, by = x + 420, y + 445
+        font.draw("修煉", 25, bx - 10, by, gold)
+        book = self.save.item_def(role.PracticeItem) if role.PracticeItem >= 0 else None
+        if book is not None:
+            finish = types.get_finished_exp_for_item(role, book)
+            details = [(f"經驗{role.ExpForItem:5d}", ability),
+                       (("升級 ----" if finish == INT_MAX else f"升級{finish:5d}"), ability)]
+            self._draw_slot(bx, by + 30, book, details)
+        x0, y0 = x + 20, y + 445
+        font.draw("武器", 25, x0 - 10, y0, gold)
+        equip0 = self.save.item_def(role.Equip0) if role.Equip0 >= 0 else None
+        if equip0 is not None:
+            self._draw_slot(x0, y0 + 30, equip0, [
+                (f"攻擊{equip0.AddAttack:+d}", self._color2(equip0.AddAttack)),
+                (f"防禦{equip0.AddDefence:+d}", self._color2(equip0.AddDefence)),
+                (f"輕功{equip0.AddSpeed:+d}", self._color2(equip0.AddSpeed))])
+        x1, y1 = x + 220, y + 445
+        font.draw("防具", 25, x1 - 10, y1, gold)
+        equip1 = self.save.item_def(role.Equip1) if role.Equip1 >= 0 else None
+        if equip1 is not None:
+            self._draw_slot(x1, y1 + 30, equip1, [
+                (f"攻擊{equip1.AddAttack:+d}", self._color2(equip1.AddAttack)),
+                (f"防禦{equip1.AddDefence:+d}", self._color2(equip1.AddDefence)),
+                (f"輕功{equip1.AddSpeed:+d}", self._color2(equip1.AddSpeed))])
+        ex, ey = x + 20, y + 575
+        if int(role.ID) == 0:
+            font.draw("裝備武學", 25, ex - 10, ey, gold)
+            positions = ((40, 620), (160, 610), (280, 620), (160, 635))
+            for i in range(4):
+                px, py = positions[i]
+                mid = _opt_int(role.EquipMagic[i])
+                magic = self.save.magic_def(mid) if mid > 0 else None
+                text = "__________"
+                if magic is not None and role.get_magic_of_role_index(mid) >= 0:
+                    text = magic.Name
+                font.draw(text, 22, x + px, y + py, ability)
+            font.draw("裝備物品", 25, x + 400, ey, gold)
+            eitem = self.save.item_def(role.EquipItem) if role.EquipItem >= 0 else None
+            font.draw(eitem.Name if eitem is not None else "__________", 22,
+                      x + 420, y + 620, ability)
+
+        actions = self._actions(role)
+        active = self._action_index(role)
+        labels = {"medicine": "醫療", "detox": "解毒", "leave": "離隊",
+                  "magic0": "武學1", "magic1": "武學2", "magic2": "武學3",
+                  "magic3": "武學4", "equip_item": "裝備物品",
+                  "equip0": "武器", "equip1": "防具", "book": "修煉"}
+        bx0 = x + 320
+        for i, action in enumerate(actions):
+            label = labels.get(action, action)
+            if i == active:
+                eng.fill_color((90, 70, 20, 180), bx0 + i * 52 - 4, y + 4, 52, 28)
+            font.draw(label, 20, bx0 + i * 52, y + 8, gold if i == active else ability)
         if self.message:
-            Font.get_instance().draw(self.message, 20, self.x + 30, self.y + self.h - 70,
-                                     (255, 200, 120, 255))
-        Font.get_instance().draw(
-            f"{self.index + 1}/{len(self.entries)}  ↑↓ 选择  ←→ 目标({target})  "
-            f"Enter 使用  D 丢弃",
-            20, self.x + 30, self.y + self.h - 36, (180, 220, 255, 255))
+            font.draw(self.message, 20, x + 20, y + 670, (255, 200, 120, 255))
+        font.draw(f"{self.index + 1}/{len(self._member_ids())}  左右切換角色  "
+                  f"↑↓ 選擇操作  Enter 確認", 18, x + 20, y + self.h - 28,
+                  (180, 220, 255, 255))
+        if self.submenu:
+            eng.fill_color((0, 0, 0, 180), x + 260, y + 200, 420, 340)
+            font.draw(self.submenu_title, 24, x + 280, y + 220, gold)
+            if not self.submenu_data:
+                font.draw("無可選項", 22, x + 300, y + 270, ability)
+            for i, entry in enumerate(self.submenu_data):
+                yy = y + 260 + i * 34
+                if i == self.submenu_index:
+                    eng.fill_color((90, 70, 20, 190), x + 270, yy - 4, 400, 30)
+                text = (f"{entry[1]}  等級{entry[2]}" if self.submenu_kind == "magic"
+                        else f"{entry[1]}  x{entry[2]}")
+                font.draw(text, 22, x + 290, yy, gold if i == self.submenu_index else white)
+            font.draw("↑↓ 選擇  Enter 確定  Esc 取消", 18, x + 280, y + 520,
+                      (180, 220, 255, 255))
 
     def handle_key(self, key: int) -> bool:
         self.message = ""
-        if key == events.K_UP:
-            self.index = (self.index - 1) % max(1, len(self.entries))
+        if self.chooser is not None:
+            self.chooser.handle_key(key)
+            self._after_chooser()
             return True
-        if key == events.K_DOWN:
-            self.index = (self.index + 1) % max(1, len(self.entries))
+        if self.submenu:
+            if key in (events.K_UP, ord("w")):
+                self.submenu_index = (self.submenu_index - 1) % max(1, len(self.submenu_data))
+                return True
+            if key in (events.K_DOWN, ord("s")):
+                self.submenu_index = (self.submenu_index + 1) % max(1, len(self.submenu_data))
+                return True
+            if key in (events.K_RETURN, events.K_SPACE):
+                self._after_submenu()
+                return True
+            if key == events.K_ESCAPE:
+                self.submenu = None
+                return True
+        role = self._role_state()
+        if role is None:
+            return False
+        members = self._member_ids()
+        if key in (events.K_LEFT, events.K_PAGEUP, ord("q")) and len(members) > 1:
+            self.index = (self.index - 1) % len(members)
+            self.menu_index = 0
             return True
-        if key in (events.K_LEFT, events.K_RIGHT) and self.members:
-            self.member = (self.member + (1 if key == events.K_RIGHT else -1)) % len(self.members)
+        if key in (events.K_RIGHT, events.K_PAGEDOWN, ord("e")) and len(members) > 1:
+            self.index = (self.index + 1) % len(members)
+            self.menu_index = 0
+            return True
+        actions = self._actions(role)
+        if not actions:
+            return False
+        if key in (events.K_UP, ord("w")):
+            self.menu_index = (self.menu_index - 1) % len(actions)
+            return True
+        if key in (events.K_DOWN, ord("s")):
+            self.menu_index = (self.menu_index + 1) % len(actions)
             return True
         if key in (events.K_RETURN, events.K_SPACE):
-            self._apply()
-            return True
-        if key == ord("d") and self.entries:
-            self._consume(self.entries[self.index][1], 1)
+            idx = self._action_index(role)
+            if idx >= 0:
+                self._execute(actions[idx])
             return True
         return False
 
@@ -530,13 +731,15 @@ class TeamMenu:
         Font.get_instance().draw(hint, 20, x + 20, y + h - 30, (180, 220, 255, 255))
 
 
+
+
 class ItemPanel(UIPanel):
     """Ported from src/UIItem.cpp with 10 categories and 7x3 icon grid."""
 
     ITEM_EACH_LINE = 7
     LINE_COUNT = 3
-    CATEGORIES = ["剧情", "武器", "防具", "药品", "属性",
-                  "拳掌", "御剑", "耍刀", "特殊", "内功"]
+    CATEGORIES = ["劇情", "武器", "防具", "藥品", "屬性",
+                  "拳掌", "御劍", "耍刀", "特殊", "內功"]
 
     def __init__(self, save, slot: int = -1, role_id: int | None = None):
         super().__init__(save, "物品")
@@ -558,6 +761,13 @@ class ItemPanel(UIPanel):
         self.message = ""
         self.used_item_id = None
         self.force_item_type = set()
+        self.drag_item_id = -1
+        self.drag_slot = -1
+        self.drag_pos = (0, 0)
+        self.drag_start = (0, 0)
+        self.drag_moved = False
+        self.dropped_item_id = None
+        self.clear_current_item_after_drag_ok = False
         self._check_current_item()
 
     def get_item_detail_type(self, item) -> int:
@@ -580,6 +790,12 @@ class ItemPanel(UIPanel):
             return 9
         return 0
 
+    def _visible_categories(self) -> list[int]:
+        if not self.force_item_type:
+            return list(range(len(self.CATEGORIES)))
+        allowed = [i for i in range(len(self.CATEGORIES)) if i in self.force_item_type]
+        return allowed or list(range(len(self.CATEGORIES)))
+
     def ge_items_by_type(self, item_type: int):
         from . import types
 
@@ -596,8 +812,9 @@ class ItemPanel(UIPanel):
                 self.available.append(item)
 
     def _check_current_item(self):
-        if self.force_item_type and len(self.force_item_type) == 1:
-            self.category = int(next(iter(self.force_item_type)))
+        allowed = self._visible_categories()
+        if self.category not in allowed:
+            self.category = allowed[0]
         self.category = max(0, min(len(self.CATEGORIES) - 1, self.category))
         self.ge_items_by_type(self.category)
         count = len(self.available)
@@ -610,17 +827,13 @@ class ItemPanel(UIPanel):
         index = self.active_child + self.leftup_index
         if 0 <= index < count:
             self.current_item = self.available[index]
-            self.current_state = __import__(
-                "kys.game.types", fromlist=["ItemState"]).ItemState(
-                self.current_item,
-                user=self.save.item_user(self.current_item.ID))
+            from . import types
+
+            self.current_state = types.ItemState(
+                self.current_item, user=self.save.item_user(self.current_item.ID))
         else:
             self.current_item = None
             self.current_state = None
-
-    def _clamp_cursor(self):
-        self.leftup_index = max(0, min(self.leftup_index, self.max_leftup))
-        self.active_child = max(0, min(20, self.active_child))
 
     def move_item_cursor(self, direct: str):
         if direct == "left":
@@ -661,10 +874,9 @@ class ItemPanel(UIPanel):
         if item is None:
             return False
         role = self.save.role_state(rid)
-        if role is None:
-            return False
-        if not types.can_use_item(role, item):
-            self.message = f"{role.Name} 无法使用 {item.Name}"
+        if role is None or not types.can_use_item(role, item):
+            if role is not None:
+                self.message = f"{role.Name} 無法使用 {item.Name}"
             return False
         item_type = int(item.ItemType)
         if item_type == 3:
@@ -702,12 +914,12 @@ class ItemPanel(UIPanel):
                 return item_cache[item_id]
 
             types.equip(role, item_cache[int(item.ID)], get_role, get_item)
-            for role_id, state in role_cache.items():
+            for state in role_cache.values():
                 self.save.write_role_state(state)
             for item_id, proxy in item_cache.items():
                 self.save.set_item_user(item_id, proxy.User)
             self._check_current_item()
-            verb = "装备" if item_type == 1 else "修炼"
+            verb = "裝備" if item_type == 1 else "修煉"
             self.message = f"{role.Name} {verb}了 {item.Name}"
             return True
         return False
@@ -725,46 +937,84 @@ class ItemPanel(UIPanel):
         if item_type == 4:
             return
         if item_type in (1, 2, 3):
+            if self.role_id is not None:
+                if self._apply_to_role(self.role_id):
+                    self.used_item_id = int(item.ID)
+                    self.result = 0
+                return
             self.chooser = TeamMenu(self.save, self.current_state or item, mode=0)
             if not self.chooser.entries:
-                self.message = self.chooser.message or "无人可使用"
+                self.message = self.chooser.message or "無人可使用"
                 self.chooser = None
 
-    def handle_mouse(self, e, ux: int, uy: int) -> bool:
-        from ..core import events
-
-        if e.type != events.EVENT_MOUSE_BUTTON_UP or e.button != events.BUTTON_LEFT:
-            return False
-        if self.chooser is not None:
-            self.chooser.handle_mouse(ux, uy, self.x, self.y, self.w, self.h)
-            self._after_chooser()
-            return True
-        self.message = ""
-        if self.y + 20 <= uy <= self.y + 60:
-            for i in range(len(self.CATEGORIES)):
-                tx = self.x + 40 + i * 64
-                if tx <= ux <= tx + 64:
-                    self.category = i
-                    self.focus = 0
-                    self._check_current_item()
-                    return True
+    def _slot_at(self, ux: int, uy: int):
         if self.y + 100 <= uy <= self.y + 100 + 3 * 85:
             col = int((ux - (self.x + 40)) / 85)
             row = int((uy - (self.y + 100)) / 85)
             if 0 <= col < 7 and 0 <= row < 3:
-                self.active_child = row * 7 + col
+                return row * 7 + col
+        return None
+
+    def handle_mouse(self, e, ux: int, uy: int) -> bool:
+        if self.chooser is not None:
+            if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT:
+                self.chooser.handle_mouse(ux, uy, self.x, self.y, self.w, self.h)
+                self._after_chooser()
+            return True
+        if e.type == events.EVENT_MOUSE_MOTION:
+            if self.drag_item_id >= 0:
+                self.drag_pos = (ux, uy)
+                if abs(ux - self.drag_start[0]) > 4 or abs(uy - self.drag_start[1]) > 4:
+                    self.drag_moved = True
+                return True
+            return False
+        if e.type == events.EVENT_MOUSE_BUTTON_DOWN and e.button == events.BUTTON_LEFT:
+            slot = self._slot_at(ux, uy)
+            if slot is not None:
+                self.active_child = slot
                 self.focus = 1
                 self._check_current_item()
                 if self.current_item is not None:
+                    self.drag_item_id = int(self.current_item.ID)
+                    self.drag_slot = slot
+                    self.drag_start = (ux, uy)
+                    self.drag_pos = (ux, uy)
+                    self.drag_moved = False
+                    self.dropped_item_id = None
+                    return True
+            if self.y + 20 <= uy <= self.y + 60:
+                for n, cat in enumerate(self._visible_categories()):
+                    tx = self.x + 40 + n * 64
+                    if tx <= ux <= tx + 64:
+                        self.category = cat
+                        self.focus = 0
+                        self._check_current_item()
+                        return True
+            return False
+        if e.type != events.EVENT_MOUSE_BUTTON_UP or e.button != events.BUTTON_LEFT:
+            return False
+        if self.drag_item_id >= 0:
+            item_id = self.drag_item_id
+            moved = self.drag_moved
+            inside = (self.x <= ux <= self.x + self.w and
+                      self.y <= uy <= self.y + self.h)
+            self.drag_item_id = -1
+            self.drag_slot = -1
+            self.drag_moved = False
+            if moved:
+                self.dropped_item_id = item_id
+                if inside and self.current_item is not None:
+                    self.clear_current_item_after_drag_ok = True
                     self.on_pressed_ok()
+                    self.clear_current_item_after_drag_ok = False
                 return True
+            self.on_pressed_ok()
+            return True
         return False
 
     def _after_chooser(self):
         chooser = self.chooser
-        if chooser is None:
-            return
-        if not chooser.done:
+        if chooser is None or not chooser.done:
             return
         self.chooser = None
         if chooser.cancelled:
@@ -772,14 +1022,14 @@ class ItemPanel(UIPanel):
         if chooser.mode == 0 and chooser.role_id is not None:
             self._apply_to_role(chooser.role_id)
 
-    def _add_prop(self, props: list, label: str, value: int, signed: bool = True):
-        if value != 0:
-            props.append(f"{label}{value:+d}" if signed else f"{label}{value}")
+    @staticmethod
+    def _signed(label: str, value: int):
+        return f"{label}{value:+d}"
 
-    def _draw_props(self, props: list, color, x: int, y: int, size: int = 20) -> int:
+    def _wrap_props(self, props, color, x, y, size=20):
         if not props:
             return 0
-        line = 1
+        lines = 1
         cx = 10
         cy = 0
         for text in props:
@@ -787,10 +1037,10 @@ class ItemPanel(UIPanel):
             if cx + length > 700:
                 cx = 10
                 cy += size + 5
-                line += 1
+                lines += 1
             Font.get_instance().draw(text, size, x + cx, y + cy, color)
             cx += length
-        return line
+        return lines
 
     def _draw_property(self):
         item = self.current_item
@@ -799,94 +1049,87 @@ class ItemPanel(UIPanel):
         x, y = self.x, self.y
         font = Font.get_instance()
         tm = TextureManager.get_instance()
-        count = self.save.bag_count(int(item.ID))
         font.draw(item.Name, 24, x + 10, y + 370, (255, 255, 255, 255))
-        font.draw(str(count), 24, x + 260, y + 370, (255, 255, 255, 255))
-        user_role = None
-        if int(item.ItemType) in (1, 2):
-            uid = self.save.item_user(int(item.ID))
-            if uid >= 0:
-                user_role = self.save.role_state(uid)
-        if user_role is not None:
-            tm.render_texture("head", int(user_role.HeadID), x + 660, y + 355,
+        font.draw(str(self.save.bag_count(int(item.ID))), 24, x + 260, y + 370,
+                  (255, 255, 255, 255))
+        uid = self.save.item_user(int(item.ID)) if int(item.ItemType) in (1, 2) else -1
+        user = self.save.role_state(uid) if uid >= 0 else None
+        if user is not None:
+            tm.render_texture("head", int(user.HeadID), x + 660, y + 355,
                               RenderInfo(), 64, 64)
-            font.draw(user_role.Name, 18, x + 720, y + 370, (255, 255, 255, 255))
+            font.draw(user.Name, 18, x + 720, y + 370, (255, 255, 255, 255))
             font.draw("正在使用", 18, x + 720, y + 390, (255, 215, 0, 255))
-        lines = font.draw(item.Introduction, 20, x + 20, y + 400,
-                          (255, 255, 255, 255))
-        bottom_y = 400 + 20 * lines
+        lines = font.draw(item.Introduction, 20, x + 20, y + 400, (255, 255, 255, 255))
         cy = 410 + 20 * lines
-        compass_id = 182
-        if hasattr(self.save, "special_item"):
-            compass_id = self.save.special_item("CompassItemID", 182)
+        compass_id = self.save.special_item("CompassItemID", 182) \
+            if hasattr(self.save, "special_item") else 182
         if int(item.ID) == compass_id:
-            pos = f"当前坐标 {self.save.base.MainMapX}, {self.save.base.MainMapY}"
-            l = self._draw_props([pos], (255, 215, 0, 255), x, y + cy)
-            bottom_y = max(bottom_y, cy + l * 20)
-            cy += l * 20 + 10
+            pos = f"當前坐標 {self.save.base.MainMapX}, {self.save.base.MainMapY}"
+            ln = self._wrap_props([pos], (255, 215, 0, 255), x, y + cy)
+            cy += ln * 20 + 10
         if int(item.ItemType) == 0:
             return
         gold = []
         for label, attr in (
-            ("生命", "AddHP"), ("生命最大值", "AddMaxHP"), ("内力", "AddMP"),
-            ("内力最大值", "AddMaxMP"), ("体力", "AddPhysicalPower"),
-            ("中毒", "AddPoison"), ("攻击", "AddAttack"), ("轻功", "AddSpeed"),
-            ("防御", "AddDefence"), ("医疗", "AddMedicine"),
+            ("生命", "AddHP"), ("生命最大值", "AddMaxHP"), ("內力", "AddMP"),
+            ("內力最大值", "AddMaxMP"), ("體力", "AddPhysicalPower"),
+            ("中毒", "AddPoison"), ("攻擊", "AddAttack"), ("輕功", "AddSpeed"),
+            ("防禦", "AddDefence"), ("醫療", "AddMedicine"),
             ("用毒", "AddUsePoison"), ("解毒", "AddDetoxification"),
             ("抗毒", "AddAntiPoison"), ("拳掌", "AddFist"),
-            ("御剑", "AddSword"), ("耍刀", "AddKnife"),
+            ("御劍", "AddSword"), ("耍刀", "AddKnife"),
             ("特殊兵器", "AddUnusual"), ("暗器", "AddHiddenWeapon"),
-            ("武学常识", "AddKnowledge"), ("品德", "AddMorality"),
-            ("攻击带毒", "AddAttackWithPoison"),
+            ("武學常識", "AddKnowledge"), ("品德", "AddMorality"),
+            ("攻擊帶毒", "AddAttackWithPoison"),
         ):
-            self._add_prop(gold, label, int(getattr(item, attr, 0) or 0))
+            value = int(getattr(item, attr, 0) or 0)
+            if value:
+                gold.append(self._signed(label, value))
         if int(item.ChangeMPType) == 2:
-            self._add_prop(gold, "改变内力性质", 1)
+            gold.append("改變內力性質+1")
         if int(item.AddAttackTwice) == 1:
-            self._add_prop(gold, "左右互搏", 1)
+            gold.append("左右互搏+1")
         if item.MagicID > 0:
             magic = self.save.magic_def(item.MagicID)
             if magic is not None:
-                self._add_prop(gold, f"练出武功{magic.Name}", 1)
-        l = self._draw_props(gold, (255, 215, 0, 255), x, y + cy)
-        bottom_y = max(bottom_y, cy + l * 20)
+                gold.append(f"練出武功{magic.Name}")
+        ln = self._wrap_props(gold, (255, 215, 0, 255), x, y + cy)
         if int(item.ItemType) in (3, 4):
             return
-        cy += l * 20 + 10
+        cy += ln * 20 + 10
         purple = []
         if int(item.OnlySuitableRole) >= 0:
-            role = self.save.role_by_id.get(int(item.OnlySuitableRole))
-            if role is not None:
-                self._add_prop(purple, f"仅限{role.get('Name', '')}", 1)
+            r = self.save.role_by_id.get(int(item.OnlySuitableRole))
+            if r is not None:
+                purple.append(f"僅限{r.get('Name', '')}")
         for label, attr in (
-            ("内力", "NeedMP"), ("攻击", "NeedAttack"), ("轻功", "NeedSpeed"),
-            ("医疗", "NeedMedicine"), ("用毒", "NeedUsePoison"),
+            ("內力", "NeedMP"), ("攻擊", "NeedAttack"), ("輕功", "NeedSpeed"),
+            ("醫療", "NeedMedicine"), ("用毒", "NeedUsePoison"),
             ("解毒", "NeedDetoxification"), ("拳掌", "NeedFist"),
-            ("御剑", "NeedSword"), ("耍刀", "NeedKnife"),
+            ("御劍", "NeedSword"), ("耍刀", "NeedKnife"),
             ("特殊兵器", "NeedUnusual"), ("暗器", "NeedHiddenWeapon"),
-            ("资质", "NeedIQ"),
+            ("資質", "NeedIQ"),
         ):
             value = int(getattr(item, attr, 0) or 0)
-            if value != 0:
+            if value:
                 purple.append(f"{label}{value}")
         if int(item.NeedMPType) == 0:
-            purple.append("需阳性内力")
+            purple.append("需陽性內力")
         if int(item.NeedMPType) == 1:
-            purple.append("需阴性内力")
+            purple.append("需陰性內力")
         if int(item.NeedExp) != 0:
-            purple.append(f"需要经验{int(item.NeedExp)}")
+            purple.append(f"需要經驗{int(item.NeedExp)}")
         if int(item.NeedMaterial) >= 0:
             purple.append(f"需要材料{self.save.item_name(int(item.NeedMaterial))}")
-        l = self._draw_props(purple, (224, 170, 255, 255), x, y + cy)
-        bottom_y = max(bottom_y, cy + l * 20)
-        cy += l * 20 + 10
+        ln = self._wrap_props(purple, (224, 170, 255, 255), x, y + cy)
+        cy += ln * 20 + 10
         cyan = []
         for i in range(5):
             make = int(item.MakeItem[i]) if i < len(item.MakeItem) else -1
-            make_count = int(item.MakeItemCount[i]) if i < len(item.MakeItemCount) else 0
-            if make >= 0 and make_count != 0:
+            count = int(item.MakeItemCount[i]) if i < len(item.MakeItemCount) else 0
+            if make >= 0 and count != 0:
                 cyan.append(self.save.item_name(make))
-        self._draw_props(cyan, (51, 250, 255, 255), x, y + cy)
+        self._wrap_props(cyan, (51, 250, 255, 255), x, y + cy)
 
     def draw(self):
         self.nine.draw((self.x, self.y, self.w, self.h))
@@ -897,15 +1140,16 @@ class ItemPanel(UIPanel):
         tm = TextureManager.get_instance()
         eng = Engine.get_instance()
         x, y = self.x, self.y
-        for i, label in enumerate(self.CATEGORIES):
-            tx = x + 40 + i * 64
-            if i == self.category:
+        for n, cat in enumerate(self._visible_categories()):
+            label = self.CATEGORIES[cat]
+            tx = x + 40 + n * 64
+            if cat == self.category:
                 color = (255, 225, 150, 255) if self.focus == 0 else (220, 200, 130, 255)
                 eng.fill_color((90, 70, 20, 150), tx - 4, y + 18, 64, 34)
             else:
                 color = (220, 220, 220, 255)
             font.draw(label, 22, tx, y + 22, color)
-        for i in range(self.LINE_COUNT * self.ITEM_EACH_LINE):
+        for i in range(21):
             bx = x + 40 + (i % 7) * 85
             by = y + 100 + (i // 7) * 85
             index = i + self.leftup_index
@@ -916,17 +1160,16 @@ class ItemPanel(UIPanel):
             if item is not None:
                 tm.render_texture("item", int(item.ID), bx + 8, by + 8,
                                   RenderInfo(), 64, 64)
-        if self.focus == 1 and self.current_item is not None:
-            font.draw(self.CATEGORIES[self.category], 18, x + 40, y + 350,
-                      (255, 225, 150, 255))
         self._draw_property()
         if self.message:
-            font.draw(self.message, 20, x + 20, y + self.h - 62,
-                      (255, 200, 120, 255))
-        hint = "←→ 切换分类 / 移动  ↑↓ 移动/进入  Enter 确认  Esc 返回"
-        if self.focus == 0:
-            hint = "←→ 切换分类  ↓ 进入物品  Esc 返回"
+            font.draw(self.message, 20, x + 20, y + self.h - 62, (255, 200, 120, 255))
+        hint = ("←→ 切換分類  ↓ 進入物品  Esc 返回" if self.focus == 0
+                else "←→↑↓ 移動  Enter 確認  拖拽圖標可選目標  Esc 返回")
         font.draw(hint, 18, x + 20, y + self.h - 32, (180, 220, 255, 255))
+        if self.drag_item_id >= 0:
+            tm.render_texture("item", int(self.drag_item_id),
+                              int(self.drag_pos[0]) - 32, int(self.drag_pos[1]) - 32,
+                              RenderInfo(alpha=128), 64, 64)
 
     def handle_key(self, key: int) -> bool:
         if self.chooser is not None:
@@ -935,11 +1178,14 @@ class ItemPanel(UIPanel):
             return True
         self.message = ""
         if self.focus == 0:
+            allowed = self._visible_categories()
             if key in (events.K_LEFT, ord("a")):
-                self.category = (self.category - 1) % len(self.CATEGORIES)
+                pos = allowed.index(self.category) if self.category in allowed else 0
+                self.category = allowed[(pos - 1) % len(allowed)]
                 self._check_current_item()
             elif key in (events.K_RIGHT, ord("d")):
-                self.category = (self.category + 1) % len(self.CATEGORIES)
+                pos = allowed.index(self.category) if self.category in allowed else 0
+                self.category = allowed[(pos + 1) % len(allowed)]
                 self._check_current_item()
             elif key in (events.K_DOWN, ord("s")):
                 self.focus = 1
@@ -955,8 +1201,6 @@ class ItemPanel(UIPanel):
             self.move_item_cursor("down")
         elif key in (events.K_RETURN, events.K_SPACE):
             self.on_pressed_ok()
-        elif key == events.K_DELETE and self.current_item is not None:
-            self._consume(int(self.current_item.ID), 1)
         return True
 
 
@@ -1109,205 +1353,379 @@ class SavePanel(UIPanel):
         return False
 
 
-class ShopPanel(UIPanel):
-    def __init__(self, save, slot: int = -1, shop_index: int = 0):
-        super().__init__(save, "商店")
-        self.slot = slot
-        self.shop = int(shop_index) % len(save.shop_list) if save.shop_list else 0
-        self.index = 0
-        self.plan = [0] * 5
-        self.message = ""
-
-    def _shop(self):
-        return self.save.shop_list[self.shop % len(self.save.shop_list)]
-
-    def _need_money(self) -> int:
-        shop = self._shop()
-        return sum(shop["price"][i] * self.plan[i] for i in range(5))
-
-    def _buy(self):
-        if not self.save.shop_list:
-            return
-        shop = self._shop()
-        need = self._need_money()
-        if need <= 0:
-            return
-        if need > self.save.bag_count(self.save.MONEY_ITEM_ID):
-            self.message = "银两不足"
-            return
-        for i in range(5):
-            if self.plan[i] > 0:
-                self.save.add_item(shop["items"][i], self.plan[i])
-                shop["total"][i] = max(0, shop["total"][i] - self.plan[i])
-        self.save.spend_money(need)
-        if self.slot >= 0:
-            self.save.write(self.slot, bag=self.save.bag, shops=self.save.shop_list)
-        self.plan = [0] * 5
-        self.message = f"购买成功，花费 {need} 两"
-
-    def draw(self):
-        self.draw_bg()
-        if not self.save.shop_list:
-            Font.get_instance().draw("没有商店数据", 24, self.x + 40, self.y + 90)
-            return
-        shop = self._shop()
-        tm = TextureManager.get_instance()
-        Font.get_instance().draw("名称                 价格    存货    现有   计划", 20,
-                                 self.x + 40, self.y + 70, (200, 170, 90, 255))
-        for i in range(5):
-            item_id = shop["items"][i]
-            y = self.y + 100 + i * 54
-            if i == self.index:
-                Engine.get_instance().fill_color((90, 70, 20, 170),
-                                                 self.x + 30, y - 6, self.w - 60, 50)
-            if item_id >= 0:
-                tm.render_texture("item", item_id, self.x + 40, y, RenderInfo(), 44, 44)
-                Font.get_instance().draw(self.save.item_name(item_id), 22, self.x + 100, y + 6)
-                owned = self.save.bag_count(item_id)
-                Font.get_instance().draw(f"{shop['price'][i]:>6}", 22, self.x + 440, y + 6)
-                Font.get_instance().draw(f"{shop['total'][i]:>6}", 22, self.x + 540, y + 6)
-                Font.get_instance().draw(f"{owned:>6}", 22, self.x + 640, y + 6)
-                Font.get_instance().draw(f"{self.plan[i]:>6}", 22, self.x + 740, y + 6)
-        need = self._need_money()
-        money = self.save.bag_count(self.save.MONEY_ITEM_ID)
-        color = (255, 120, 120, 255) if money < need else (220, 220, 200, 255)
-        Font.get_instance().draw(f"合计 {need}    现有银两 {money}", 22,
-                                 self.x + 40, self.y + 400, color)
-        Font.get_instance().draw(self.message, 20, self.x + 40, self.y + 436, (180, 255, 180, 255))
-        Font.get_instance().draw(
-            f"商店 {self.shop + 1}/{len(self.save.shop_list)}  PgUp/PgDn 切店  "
-            f"↑↓ 选择  ←→ 数量  Enter 购买  C 清空",
-            18, self.x + 30, self.y + self.h - 36, (180, 220, 255, 255))
-
-    def handle_key(self, key: int) -> bool:
-        if not self.save.shop_list:
-            return False
-        shop = self._shop()
-        if key in (events.K_PAGEUP, events.K_PAGEDOWN):
-            self.shop = (self.shop + (1 if key == events.K_PAGEDOWN else -1)) % len(self.save.shop_list)
-            self.plan = [0] * 5
-            self.index = 0
-            return True
-        if key == events.K_UP:
-            self.index = (self.index - 1) % 5
-            return True
-        if key == events.K_DOWN:
-            self.index = (self.index + 1) % 5
-            return True
-        if key == events.K_LEFT:
-            self.plan[self.index] = max(0, self.plan[self.index] - 1)
-            return True
-        if key == events.K_RIGHT:
-            self.plan[self.index] = min(shop["total"][self.index],
-                                        self.plan[self.index] + 1)
-            return True
-        if key in (events.K_RETURN, events.K_SPACE):
-            self._buy()
-            return True
-        if key == ord("c"):
-            self.plan = [0] * 5
-            self.message = ""
-            return True
-        return False
 
 
-VOLUME_OPTIONS = [str(v) for v in range(0, 101, 10)]
-CONFIG_OPTIONS = [
-    ("音乐音量", "music", "volume", VOLUME_OPTIONS, 50),
-    ("音效音量", "music", "volumewav", VOLUME_OPTIONS, 50),
-    ("移动方式", "game", "smooth_walking", ["原版", "平滑", "特快", "慢速"], 2),
-    ("战斗方式", "game", "battle_mode", ["回合制", "半即时", "即时", "挂机", "RTS"], 0),
-    ("远征33", "game", "expedition33", ["关闭", "开启"], 0),
-    ("战斗表现", "game", "battle_presentation", ["原版", "影片"], 0),
-    ("简单格挡", "game", "easy_block", ["关闭", "开启"], 0),
-    ("直接胜利", "game", "battle_debug_win", ["关闭", "开启"], 0),
-    ("简体显示", "game", "simplified_chinese", ["繁体", "简体"], 0),
-    ("手柄震动", "game", "controller_rumble", ["关闭", "开启"], 0),
-    ("虚拟手柄", "game", "use_virtual_stick", ["关闭", "开启"], 0),
-    ("时间系统", "game", "time_mode", ["动态", "白天", "黑夜"], 0),
-    ("左上高亮", "game", "texture_top_left_highlight", ["关闭", "开启"], 1),
-    ("全屏", "game", "fullscreen", ["关闭", "开启"], 0),
+
+
+
+
+
+
+CONFIG_OPTIONS_V2 = [
+    ("音樂音量", "music", "volume", [str(v) for v in range(0, 101, 10)]),
+    ("戰鬥音效", "music", "volumewav", [str(v) for v in range(0, 101, 10)]),
+    ("行走模式", "game", "smooth_walking", ["原版", "快速", "標準", "慢速"]),
+    ("戰鬥模式", "game", "battle_mode", ["回合制", "半即時", "黑帝斯", "隻狼", "RTS"]),
+    ("遠征隊規則", "game", "expedition33", ["關閉", "開啟"]),
+    ("戰鬥畫法", "game", "battle_presentation", ["經典", "紙片"]),
+    ("格擋輔助", "game", "easy_block", ["關閉", "開啟"]),
+    ("直接勝利", "game", "battle_debug_win", ["關閉", "開啟"]),
+    ("文字顯示", "game", "simplified_chinese", ["繁體", "簡體"]),
+    ("手柄震動", "game", "controller_rumble", ["關閉", "開啟"]),
+    ("虛擬手柄", "game", "use_virtual_stick", ["關閉", "開啟"]),
+    ("時間系統", "game", "time_mode", ["變化", "正午", "子夜"]),
+    ("貼圖左上高光", "game", "texture_top_left_highlight", ["關閉", "開啟"]),
+    ("全屏", "game", "fullscreen", ["關閉", "開啟"]),
 ]
 
 
-class ConfigPanel(UIPanel):
-    def __init__(self, save):
-        super().__init__(save, "设置")
+
+
+class ShopPanel(UIPanel):
+    """Ported from src/UIShop.cpp."""
+
+    SHOP_DONE = 2000
+    SHOP_CANCEL = 2001
+
+    def __init__(self, save, slot: int = -1, shop_index: int = 0):
+        super().__init__(save, "商店")
+        self.x = 300
+        self.y = 120
+        self.w = 680
+        self.h = 430
+        self.slot = slot
+        self.shop_id = int(shop_index)
         self.index = 0
-        self.values = [0] * len(CONFIG_OPTIONS)
-        self._load()
+        self.plan = [0] * 5
+        self.message = ""
+        self.confirm = False
+        self.confirm_index = 0
+        self.first_press = 0
 
-    def _load(self):
-        from ..core.config import GameUtil
+    def _shop(self):
+        if not self.save.shop_list:
+            return None
+        if 0 <= self.shop_id < len(self.save.shop_list):
+            return self.save.shop_list[self.shop_id]
+        return None
 
-        game = GameUtil.get_instance()
-        for i, (label, section, key, options, default) in enumerate(CONFIG_OPTIONS):
-            if key in ("volume", "volumewav"):
-                raw = game.get_int(section, key, default)
-                value = max(0, min(len(options) - 1, int(raw / 10)))
-            else:
-                raw = game.get_int(section, key, default)
-                if key == "smooth_walking" and raw == 2:
-                    value = 2
-                else:
-                    value = max(0, min(len(options) - 1, raw))
-            self.values[i] = value
+    def _need_money(self) -> int:
+        shop = self._shop()
+        if shop is None:
+            return 0
+        return sum(int(shop["price"][i]) * int(self.plan[i]) for i in range(5))
 
-    def _apply(self, index: int):
-        from ..core.audio import Audio
-        from ..core.config import GameUtil
+    def _persist(self):
+        saver = getattr(self.save, "save_all", None)
+        if callable(saver):
+            slot = self.slot if int(self.slot) >= 0 else int(getattr(self.save, "slot", -1))
+            saver(slot if slot >= 0 else 0)
+        elif hasattr(self.save, "write"):
+            self.save.write(self.slot if int(self.slot) >= 0 else 0,
+                            bag=self.save.bag, shops=self.save.shop_list)
 
-        label, section, key, options, default = CONFIG_OPTIONS[index]
-        game = GameUtil.get_instance()
-        value = self.values[index]
-        raw = value * 10 if key in ("volume", "volumewav") else value
-        game.config.set(section, key, raw)
-        if key == "volume":
-            try:
-                Audio.get_instance().set_volume(raw)
-            except Exception:
-                pass
-        elif key == "volumewav":
-            try:
-                Audio.get_instance().set_volume_wav(raw)
-            except Exception:
-                pass
-        elif key == "simplified_chinese":
-            Font.get_instance().set_simplified(value)
-            Font.get_instance().clear_buffer()
-        elif key == "fullscreen":
-            fn = getattr(Engine.get_instance(), "set_fullscreen", None)
-            if callable(fn):
-                fn(value != 0)
-        game.config.save()
+    def _buy(self):
+        shop = self._shop()
+        if shop is None:
+            return
+        need = self._need_money()
+        money_id = self.save.money_item_id() if hasattr(self.save, "money_item_id") \
+            else self.save.MONEY_ITEM_ID
+        if need > self.save.bag_count(money_id):
+            self.message = "銀兩不足"
+            return
+        for i in range(5):
+            count = int(self.plan[i])
+            if count > 0:
+                self.save.add_item(int(shop["items"][i]), count)
+                shop["total"][i] = max(0, int(shop["total"][i]) - count)
+        if need > 0:
+            self.save.spend_money(need)
+        self._persist()
+        self.plan = [0] * 5
+        self.result = self.SHOP_DONE
 
     def draw(self):
         self.draw_bg()
-        for i, (label, section, key, options, default) in enumerate(CONFIG_OPTIONS):
-            y = self.y + 70 + i * 30
+        font = Font.get_instance()
+        eng = Engine.get_instance()
+        x, y = self.x, self.y
+        shop = self._shop()
+        if shop is None:
+            font.draw("沒有商店數據", 24, x + 40, y + 90)
+            return
+        gold = (255, 225, 150, 255)
+        font.draw("物品                    價格    存貨    現有    計劃", 20,
+                  x + 40, y + 68, (200, 170, 90, 255))
+        money_id = self.save.money_item_id() if hasattr(self.save, "money_item_id") \
+            else self.save.MONEY_ITEM_ID
+        for i in range(5):
+            item_id = int(shop["items"][i])
+            row_y = y + 100 + i * 36
             if i == self.index:
-                Engine.get_instance().fill_color((90, 70, 20, 170),
-                                                 self.x + 30, y - 4, self.w - 60, 28)
-            color = (255, 225, 150, 255) if i == self.index else (230, 230, 230, 255)
-            value = options[self.values[i]]
-            Font.get_instance().draw(f"{label}    {value}", 20, self.x + 50, y, color)
-        Font.get_instance().draw("↑↓ 选择   ←→ 修改   Esc 返回", 20,
-                                 self.x + 50, self.y + self.h - 36, (180, 220, 255, 255))
+                eng.fill_color((90, 70, 20, 170), x + 30, row_y - 5, self.w - 60, 34)
+            name = self.save.item_name(item_id) if item_id >= 0 else ""
+            owned = self.save.bag_count(item_id)
+            text = (f"{name:<20.20} {int(shop['price'][i]):>6} "
+                    f"{int(shop['total'][i]):>6} {owned:>6} {int(self.plan[i]):>6}")
+            font.draw(text, 20, x + 44, row_y, gold if i == self.index else (230, 230, 230, 255))
+        need = self._need_money()
+        money = self.save.bag_count(money_id)
+        font.draw(f"合計銀兩 {need:8d}", 22, x + 70, y + 292, (220, 220, 200, 255))
+        color = (255, 110, 110, 255) if money < need else (220, 220, 200, 255)
+        font.draw(f"現有銀兩 {money:8d}", 22, x + 70, y + 322, color)
+        for j, label in enumerate(("確認", "取消", "清空")):
+            bx = x + 350 + j * 82
+            if self.index == 5 + j:
+                eng.fill_color((90, 70, 20, 190), bx - 6, y + 270, 72, 34)
+            font.draw(label, 22, bx, y + 276, gold if self.index == 5 + j else (225, 225, 225, 255))
+        if self.message:
+            font.draw(self.message, 22, x + 70, y + 356, (255, 180, 120, 255))
+        font.draw("↑↓ 選擇  ←→ 數量  Enter 確認/按鈕（取消/清空）  Esc 返回", 18,
+                  x + 20, y + self.h - 28, (180, 220, 255, 255))
+        if self.confirm:
+            eng.fill_color((0, 0, 0, 160), x + 150, y + 150, 380, 140)
+            font.draw("確認購買？", 24, x + 250, y + 168, gold)
+            for j, label in enumerate(("確認", "取消")):
+                bx = x + 240 + j * 140
+                if j == self.confirm_index:
+                    eng.fill_color((90, 70, 20, 190), bx - 10, y + 220, 90, 36)
+                font.draw(label, 24, bx, y + 226, gold if j == self.confirm_index else (230, 230, 230, 255))
+            font.draw("←→ 選擇  Enter 確定  Esc 取消", 18, x + 210, y + 266,
+                      (180, 220, 255, 255))
+
+    def handle_key_up(self, key: int) -> bool:
+        if key in (events.K_LEFT, events.K_RIGHT):
+            self.first_press = 0
+            return True
+        return False
 
     def handle_key(self, key: int) -> bool:
-        if key == events.K_UP:
-            self.index = (self.index - 1) % len(CONFIG_OPTIONS)
-            return True
-        if key == events.K_DOWN:
-            self.index = (self.index + 1) % len(CONFIG_OPTIONS)
-            return True
-        if key not in (events.K_LEFT, events.K_RIGHT):
+        shop = self._shop()
+        if shop is None:
             return False
-        count = len(CONFIG_OPTIONS[self.index][3])
-        delta = 1 if key == events.K_RIGHT else -1
-        self.values[self.index] = (self.values[self.index] + delta) % count
-        self._apply(self.index)
-        return True
+        self.message = ""
+        if self.confirm:
+            if key in (events.K_LEFT, events.K_RIGHT, events.K_UP, events.K_DOWN):
+                self.confirm_index = 1 - self.confirm_index
+                return True
+            if key in (events.K_RETURN, events.K_SPACE):
+                if self.confirm_index == 0:
+                    self.confirm = False
+                    self._buy()
+                else:
+                    self.confirm = False
+                return True
+            if key == events.K_ESCAPE:
+                self.confirm = False
+            return True
+        money_id = self.save.money_item_id() if hasattr(self.save, "money_item_id") \
+            else self.save.MONEY_ITEM_ID
+        if key in (events.K_LEFT, events.K_RIGHT) and self.index < 5:
+            if self.first_press == 0 or self.first_press > 5:
+                if key == events.K_LEFT:
+                    if self.plan[self.index] > 0:
+                        self.plan[self.index] -= 1
+                else:
+                    if self.plan[self.index] < int(shop["total"][self.index]):
+                        self.plan[self.index] += 1
+            self.first_press += 1
+            return True
+        if key in (events.K_UP, ord("w")):
+            self.index = (self.index - 1) % 8
+            return True
+        if key in (events.K_DOWN, ord("s")):
+            self.index = (self.index + 1) % 8
+            return True
+        if key in (events.K_RETURN, events.K_SPACE):
+            if self.index == 5:
+                if self._need_money() > self.save.bag_count(money_id):
+                    self.message = "銀兩不足"
+                else:
+                    self.confirm = True
+                    self.confirm_index = 0
+            elif self.index == 6:
+                self.result = self.SHOP_CANCEL
+            elif self.index == 7:
+                self.plan = [0] * 5
+            return True
+        if key == events.K_ESCAPE:
+            self.result = self.SHOP_CANCEL
+            return True
+        return False
+
+    def handle_mouse(self, e, ux: int, uy: int) -> bool:
+        if e.type != events.EVENT_MOUSE_BUTTON_UP or e.button != events.BUTTON_LEFT:
+            return False
+        x, y = self.x, self.y
+        if self.confirm:
+            if y + 210 <= uy <= y + 266:
+                self.confirm_index = 0 if ux < x + 340 else 1
+                return self.handle_key(events.K_RETURN)
+            return True
+        for i in range(5):
+            if x + 30 <= ux <= x + self.w - 30 and y + 95 + i * 36 <= uy <= y + 130 + i * 36:
+                self.index = i
+                return True
+        for j in range(3):
+            bx = x + 344 + j * 82
+            if bx <= ux <= bx + 72 and y + 270 <= uy <= y + 306:
+                self.index = 5 + j
+                return self.handle_key(events.K_RETURN)
+        return False
+
+
+class ConfigPanel(UIPanel):
+    """Ported from src/UIConfig.cpp."""
+
+    RESULT_CLOSE = 2002
+
+    def __init__(self, save):
+        super().__init__(save, "設置")
+        self.x = 320
+        self.y = 20
+        self.w = 720
+        self.h = 700
+        self.index = 0
+        self.values = [0] * len(CONFIG_OPTIONS_V2)
+        self.initial_values = [0] * len(CONFIG_OPTIONS_V2)
+        self.first_press = 0
+        self._load_config()
+
+    @staticmethod
+    def _clamp_index(value: int, count: int) -> int:
+        return max(0, min(value, count - 1))
+
+    def _load_config(self):
+        from ..core.config import GameUtil
+
+        game = GameUtil.get_instance()
+        for i, (label, section, key, options) in enumerate(CONFIG_OPTIONS_V2):
+            default = 1 if (section == "game" and key == "texture_top_left_highlight") else 0
+            if section == "game" and key == "smooth_walking":
+                default = 2
+            if section == "game" and key == "time_mode":
+                default = 0 if game.get_int("game", "dynamic_day_night", 1) != 0 else 1
+            value = game.get_int(section, key, default)
+            if section == "music" and key in ("volume", "volumewav"):
+                value //= 10
+            value = self._clamp_index(value, len(options))
+            if section == "game" and key == "battle_mode":
+                raw = game.get_int("game", "battle_mode", 0)
+                if raw != value:
+                    game.config.set("game", "battle_mode", value)
+            if section == "game" and key == "battle_debug_win":
+                value = 1 if game.get_int("game", "battle_debug_win", 0) != 0 else 0
+            self.values[i] = value
+        self.initial_values = list(self.values)
+
+    def _save_config(self):
+        from ..core.audio import Audio
+        from ..core.config import GameUtil
+        from ..framework.node import RunNode
+
+        game = GameUtil.get_instance()
+        for i, (label, section, key, options) in enumerate(CONFIG_OPTIONS_V2):
+            value = self.values[i]
+            raw = value * 10 if section == "music" and key in ("volume", "volumewav") else value
+            game.config.set(section, key, str(raw))
+            if section == "music" and key == "volume":
+                Audio.get_instance().set_volume(raw)
+            elif section == "music" and key == "volumewav":
+                Audio.get_instance().set_volume_wav(raw)
+            elif section == "game" and key == "simplified_chinese":
+                Font.get_instance().set_simplified(raw)
+            elif section == "game" and key == "fullscreen":
+                Engine.get_instance().set_fullscreen(raw != 0)
+            elif section == "game" and key == "texture_top_left_highlight":
+                Engine.get_instance().set_texture_top_left_highlight_enabled(raw != 0)
+            elif section == "game" and key == "use_virtual_stick":
+                RunNode.set_use_virtual_stick(raw)
+        game.config.save()
+
+    def _change_option(self, index: int, delta: int):
+        if not (0 <= index < len(CONFIG_OPTIONS_V2)):
+            return
+        count = len(CONFIG_OPTIONS_V2[index][3])
+        self.values[index] = (self.values[index] + delta) % count
+
+    def draw(self):
+        self.nine.draw((self.x, self.y, self.w, self.h))
+        font = Font.get_instance()
+        eng = Engine.get_instance()
+        x, y = self.x, self.y
+        for i, (label, section, key, options) in enumerate(CONFIG_OPTIONS_V2):
+            row_y = y + 20 + i * 40
+            if i == self.index:
+                eng.fill_color((90, 70, 20, 180), x + 30, row_y - 4, self.w - 60, 34)
+            color = (255, 225, 150, 255) if i == self.index else (230, 230, 230, 255)
+            font.draw(label, 24, x + 50, row_y, color)
+            value_x = x + 380
+            font.draw("<", 24, value_x - 24, row_y, color)
+            font.draw(options[self.values[i]], 24, value_x + 40, row_y, color)
+            font.draw(">", 24, value_x + 180, row_y, color)
+        for j, label in enumerate(("確認", "取消")):
+            bx = x + 240 + j * 140
+            idx = len(CONFIG_OPTIONS_V2) + j
+            if idx == self.index:
+                eng.fill_color((90, 70, 20, 190), bx - 10,
+                               y + 16 + len(CONFIG_OPTIONS_V2) * 40, 96, 36)
+            font.draw(label, 26, bx + 14, y + 20 + len(CONFIG_OPTIONS_V2) * 40,
+                      (255, 225, 150, 255) if idx == self.index else (230, 230, 230, 255))
+        font.draw("↑↓ 選擇  ←→ 修改  Enter 確認/取消", 20, x + 50, y + self.h - 32,
+                  (180, 220, 255, 255))
+
+    def handle_key_up(self, key: int) -> bool:
+        if key in (events.K_LEFT, events.K_RIGHT):
+            self.first_press = 0
+            return True
+        return False
+
+    def handle_key(self, key: int) -> bool:
+        total = len(CONFIG_OPTIONS_V2) + 2
+        if key in (events.K_UP, ord("w")):
+            self.index = (self.index - 1) % total
+            return True
+        if key in (events.K_DOWN, ord("s")):
+            self.index = (self.index + 1) % total
+            return True
+        if key in (events.K_LEFT, events.K_RIGHT) and self.index < len(CONFIG_OPTIONS_V2):
+            if self.first_press == 0 or self.first_press > 5:
+                self._change_option(self.index, -1 if key == events.K_LEFT else 1)
+            self.first_press += 1
+            return True
+        if key in (events.K_RETURN, events.K_SPACE):
+            if self.index == len(CONFIG_OPTIONS_V2):
+                self._save_config()
+                self.result = self.RESULT_CLOSE
+            elif self.index == len(CONFIG_OPTIONS_V2) + 1:
+                self.result = self.RESULT_CLOSE
+            else:
+                self._change_option(self.index, 1)
+            return True
+        return False
+
+    def handle_mouse(self, e, ux: int, uy: int) -> bool:
+        if e.type != events.EVENT_MOUSE_BUTTON_UP or e.button != events.BUTTON_LEFT:
+            return False
+        x, y = self.x, self.y
+        for i in range(len(CONFIG_OPTIONS_V2)):
+            row_y = y + 16 + i * 40
+            if x + 30 <= ux <= x + self.w - 30 and row_y <= uy <= row_y + 36:
+                if x + 360 <= ux < x + 420:
+                    self._change_option(i, -1)
+                elif ux >= x + 600:
+                    self._change_option(i, 1)
+                else:
+                    self.index = i
+                return True
+        for j in range(2):
+            bx = x + 230 + j * 140
+            by = y + 16 + len(CONFIG_OPTIONS_V2) * 40
+            if bx <= ux <= bx + 110 and by <= uy <= by + 40:
+                self.index = len(CONFIG_OPTIONS_V2) + j
+                return self.handle_key(events.K_RETURN)
+        return False
 
 
 KEY_FIELDS = [
@@ -1432,7 +1850,8 @@ class UIOverlay(RunNode):
                             self.exit_with_result(-1)
                         return
         if self.focus == 1 and e.type in (
-                events.EVENT_MOUSE_BUTTON_UP, events.EVENT_MOUSE_BUTTON_DOWN):
+                events.EVENT_MOUSE_BUTTON_UP, events.EVENT_MOUSE_BUTTON_DOWN,
+                events.EVENT_MOUSE_MOTION):
             inside, ux, uy = Engine.get_instance().window_to_ui_space(e.x, e.y, False)
             panel = self.current_panel()
             if inside and panel is not None and hasattr(panel, "handle_mouse"):
@@ -1442,6 +1861,11 @@ class UIOverlay(RunNode):
                         self.used_item_id = panel.used_item_id
                     self.exit_with_result(panel.result)
                 return
+        if e.type == events.EVENT_KEY_UP and self.focus == 1:
+            panel = self.current_panel()
+            if panel is not None and hasattr(panel, "handle_key_up"):
+                panel.handle_key_up(e.key)
+            return
         if e.type != events.EVENT_KEY_DOWN:
             return
         key = e.key

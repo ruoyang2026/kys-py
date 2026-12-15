@@ -26,6 +26,8 @@ def _opt_int(value, default: int = -1) -> int:
 
 
 class SubScene(Scene):
+    RESULT_LOADED_MAIN = 2
+
     def __init__(self, save, submap_index: int):
         super().__init__()
         self.save = save
@@ -161,27 +163,15 @@ class SubScene(Scene):
                 return i
         return None
 
-    def _jump_submap(self) -> bool:
-        jump_id = _opt_int(self.info.get("JumpSubMap", -1))
-        if jump_id < 0:
-            return False
-        if self.man_x != _opt_int(self.info.get("JumpX", -1)) \
-                or self.man_y != _opt_int(self.info.get("JumpY", -1)):
-            return False
-        index = self._submap_index_by_id(jump_id)
-        if index is None:
-            return False
-        new_info = self.save.submap_info(index)
-        if int(self.info.get("MainEntranceX1", 0) or 0) != 0:
-            x = int(new_info.get("EntranceX", 32) or 32)
-            y = int(new_info.get("EntranceY", 32) or 32)
-        else:
-            x = int(new_info.get("JumpReturnX", 32) or 32)
-            y = int(new_info.get("JumpReturnY", 32) or 32)
+    def _set_submap(self, index: int, x: int | None = None, y: int | None = None) -> None:
         self.submap_index = index
-        self.info = new_info
+        self.info = self.save.submap_info(index)
         self.layers = self.save.submap_layers[index]
-        self.man_x, self.man_y = x, y
+        if x is None:
+            x = _opt_int(self.info.get("EntranceX", 32), 32)
+        if y is None:
+            y = _opt_int(self.info.get("EntranceY", 32), 32)
+        self.man_x, self.man_y = int(x), int(y)
         self.walking = False
         self.walk_progress = 0.0
         self.step = 0
@@ -194,6 +184,40 @@ class SubScene(Scene):
         from .story import StoryManager
 
         StoryManager.instance().on_submap_enter(self)
+
+    def _load_slot(self, slot: int) -> bool:
+        if not self.save.load(slot):
+            return False
+        base = self.save.base
+        if int(base.InSubMap) >= 0:
+            index = self._submap_index_by_id(int(base.InSubMap))
+            if index is None:
+                self.exit_with_result(self.RESULT_LOADED_MAIN)
+                return True
+            self._set_submap(index, int(base.SubMapX), int(base.SubMapY))
+            self.towards = int(base.FaceTowards)
+            return True
+        self.exit_with_result(self.RESULT_LOADED_MAIN)
+        return True
+
+    def _jump_submap(self) -> bool:
+        jump_id = _opt_int(self.info.get("JumpSubMap", -1))
+        if jump_id < 0:
+            return False
+        if self.man_x != _opt_int(self.info.get("JumpX", -1)) \
+                or self.man_y != _opt_int(self.info.get("JumpY", -1)):
+            return False
+        index = self._submap_index_by_id(jump_id)
+        if index is None:
+            return False
+        new_info = self.save.submap_info(index)
+        if int(self.info.get("MainEntranceX1", 0) or 0) != 0:
+            x = _opt_int(new_info.get("EntranceX", 32), 32)
+            y = _opt_int(new_info.get("EntranceY", 32), 32)
+        else:
+            x = _opt_int(new_info.get("JumpReturnX", 32), 32)
+            y = _opt_int(new_info.get("JumpReturnY", 32), 32)
+        self._set_submap(index, x, y)
         return True
 
     def _arrive(self) -> bool:
@@ -222,6 +246,9 @@ class SubScene(Scene):
         dt = min(100.0, now - self.last_ticks)
         self.last_ticks = now
         self.fps = 1000.0 / dt if dt > 0 else 0.0
+        from .daynight import DayNightSystem
+
+        DayNightSystem.get_instance().back_run()
         self.npc_anim_timer += dt
         while self.npc_anim_timer >= 200.0:
             self.npc_anim_timer -= 200.0
@@ -382,6 +409,13 @@ class SubScene(Scene):
         upper.sort(key=lambda b: b[0])
         for _, ent, px, py in upper:
             eng.render_texture(ent[0], px - ent[1], py - ent[2])
+        from .daynight import DayNightSystem, apply_ambient_and_lantern
+
+        lighting = DayNightSystem.get_instance().get_lighting()
+        man_height = self._building_height(self.man_x, self.man_y)
+        apply_ambient_and_lantern(target, lighting["ambient"],
+                                  (cx, cy - int(man_height * rate) - th * 3),
+                                  self.tile_w * 8)
         self.end_world()
 
         if self.debug:
@@ -406,6 +440,8 @@ class SubScene(Scene):
             self.save.base.FaceTowards = self.towards
             self.save.save_all(slot)
             self.save.slot = slot
+        elif 0 <= result < 100:
+            self._load_slot(result)
 
     def open_ui(self):
         if self.save is None:
@@ -428,6 +464,8 @@ class SubScene(Scene):
             self.save.base.FaceTowards = self.towards
             self.save.save_all(slot)
             self.save.slot = slot
+        elif 0 <= result < 100:
+            self._load_slot(result)
 
     def deal_event(self, e):
         if ((e.type == events.EVENT_KEY_DOWN and e.key == events.K_ESCAPE)

@@ -158,27 +158,18 @@ class RoleState:
             "AttackWithPoison", "AttackTwice", "Fame", "IQ", "PracticeItem",
             "ExpForItem",
         ):
-            if name in row:
-                row[name] = int(getattr(self, name))
-        if "Name" in row:
-            row["Name"] = self.Name
-        if "Nick" in row:
-            row["Nick"] = self.Nick
+            row[name] = int(getattr(self, name))
+        row["Name"] = self.Name
+        row["Nick"] = self.Nick
         for i in range(4):
-            for key, attr in ((f"EquipMagic{i}", "EquipMagic"),
-                              (f"EquipMagic2_{i}", "EquipMagic2")):
-                if key in row:
-                    row[key] = int(getattr(self, attr)[i])
+            row[f"EquipMagic{i}"] = int(self.EquipMagic[i])
+            row[f"EquipMagic2_{i}"] = int(self.EquipMagic2[i])
         for i in range(10):
-            if f"MagicID{i}" in row:
-                row[f"MagicID{i}"] = int(self.MagicID[i])
-            if f"MagicLevel{i}" in row:
-                row[f"MagicLevel{i}"] = int(self.MagicLevel[i])
+            row[f"MagicID{i}"] = int(self.MagicID[i])
+            row[f"MagicLevel{i}"] = int(self.MagicLevel[i])
         for i in range(4):
-            if f"TakingItem{i}" in row:
-                row[f"TakingItem{i}"] = int(self.TakingItem[i])
-            if f"TakingItemCount{i}" in row:
-                row[f"TakingItemCount{i}"] = int(self.TakingItemCount[i])
+            row[f"TakingItem{i}"] = int(self.TakingItem[i])
+            row[f"TakingItemCount{i}"] = int(self.TakingItemCount[i])
 
     def get_role_magic_level_index(self, i: int) -> int:
         l = int(int(self.MagicLevel[i]) / 100)
@@ -411,6 +402,36 @@ def equip(role, item, get_role=None, get_item=None) -> None:
             role.Equip1 = item.ID
             if r0 is not None:
                 r0.Equip1 = -1
+
+
+def medicine(actor, target, values: dict | None = None) -> int:
+    if target is None:
+        return 0
+    before = target.HP
+    target.HP = clamp_int(target.HP + actor.Medicine, 0, target.MaxHP)
+    return target.HP - before
+
+
+def detoxification(actor, target, values: dict | None = None) -> int:
+    if target is None:
+        return 0
+    if values is None:
+        values = max_values()
+    before = target.Poison
+    target.Poison = clamp_int(target.Poison - int(int(actor.Detoxification) / 3),
+                              0, values["Poison"])
+    return target.Poison - before
+
+
+def use_poison(actor, target, values: dict | None = None) -> int:
+    if target is None:
+        return 0
+    if values is None:
+        values = max_values()
+    before = target.Poison
+    target.Poison = clamp_int(target.Poison + int(int(actor.UsePoison) / 3),
+                              0, values["Poison"])
+    return target.Poison - before
 
 
 def _level_up_values(values: dict | None = None, level_up_list=None) -> list[int]:

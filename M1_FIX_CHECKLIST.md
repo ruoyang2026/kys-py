@@ -102,5 +102,25 @@
 
 ### 低优先级（清理/验证）
 - [ ] `ui.py` 中旧的 `ItemPanel` 定义仍留在新定义之前（运行时被覆盖，但属死代码，应删除）
-- [ ] 标题、主地图、内景、菜单、战斗的 golden checkpoint 回归仍未建立
-- [ ] 需要补读档进入子场景、商店确认、配置 INI 保留格式、TeamMenu 与主界面 Head 选择的集成测试
+- [ ] 标题、主地图、内景、菜单、战斗的 golden checkpoint 回归：本轮先建立无头 UI 冒烟与关键行为测试，像素级 golden 仍待补
+- [x] 需要补读档进入子场景、商店确认、配置 INI 保留格式、TeamMenu 与主界面 Head 选择的集成测试（详见 `tests/test_m1_priority.py`）
+
+## 第二轮修复（优先级 1-9）
+
+- [x] 1 读档流程：`MainScene` 支持 `InSubMap>=0` 进入子场景、`SubScene` 菜单读档跳转到目标子场景或退回主地图，并新增 `RESULT_LOADED_MAIN` 同步流程
+- [x] 2 `StatusPanel` 按 `UIStatus.cpp` 重写：完整属性/技能/武功/修炼/武器/防具/装备武学/装备物品字段，医疗/解毒/离队/4 个武功位/装备物品/武器/防具/秘籍操作与 TeamMenu/子菜单/固定角色 ItemPanel 弹窗
+- [x] 3 `ShopPanel` 按 `UIShop.cpp`：确认购买弹窗、确认/取消/清空按钮、按键连发节流、银两不足提示、购买后退出与全量落盘、按商店下标取店
+- [x] 4 `ConfigPanel`：采用 `UIConfig.cpp` 原文标签/选项；确认时统一保存并应用；`Config` 改为保留注释、key 大小写、section 顺序的 INI 回写
+- [x] 5 `ItemPanel`：实现鼠标按下拖起、移动、alpha 128 跟随、释放触发目标选择、`dropped_item_id` 语义；移除 C++ 没有的 Delete 丢弃
+- [x] 6 主/子场景表现：接入 `DayNightSystem` 环境色/昼夜、局部暖光、CloudGroup、主地图水面船图与休息动画、子场景高度/灯笼近似；`JumpSubMap` 就地切换并触发进入事件
+- [x] 7 存档：`item/magic/submap/shop` 按中文列名映射（含旧/新物品 Schema）；松散存档 `N.db + allsin/alldef` 读写与 zip 自动转换；`MoneyItemID` 走 `Rules`/`[constant]`
+- [x] 8 输入与脚本：`Light/Heavy/Long/Slash/Item` 接入 classic 战斗菜单/格挡/确认/取消；HostAPI 增加角色数值/武学/装备武学/队伍/物品/银两/地图/子场景/NPC 查询修改
+- [x] 9 清理 `ui.py` 旧重复类/未用常量；Engine 补全屏/左上高光标志，RunNode 补虚拟手柄标志；新增 `tests/test_m1_priority.py`
+- [ ] 剩余：壁灯四角方向光/建筑遮挡的逐像素光照与完整 golden 像素回归、Cifa 完整解释器与剩余 Event 指令、系统 UI 左侧 6 个 Head 主控切换与 TeamPanel 换位非 C++ 原版交互的取舍
+
+## 第三轮验证
+
+- `python -m pytest -q`：118 passed
+- `python tools/check_encoding.py`：通过
+- 无头 UI 冒烟：StatusPanel/ItemPanel/TeamPanel/ShopPanel/ConfigPanel/KeyPanel/TeamMenu/ItemModal 绘制通过
+- 新增 `tests/test_m1_priority.py` 覆盖子场景读档、配置保留格式、列名映射、松散存档、MoneyItemID、商店确认购买、状态医疗、HostAPI、改键映射与昼夜公式

@@ -79,6 +79,30 @@ def role_from_row(row: Mapping) -> RoleDef:
 
 
 def magic_from_row(row: Mapping) -> MagicDef:
+    if "编号" in row and "武功类型" in row and "威力1" in row:
+        def g(name, default=0):
+            return _int(row.get(name, default), default)
+
+        def arr(prefix):
+            return tuple(g(f"{prefix}{i}") for i in range(1, 11))
+
+        return MagicDef(
+            ID=g("编号"),
+            Name=_text(row.get("名称", "")),
+            Unknown=tuple(g(f"未知{i}") for i in range(1, 6)),
+            SoundID=g("出招音效"),
+            MagicType=g("武功类型"),
+            EffectID=g("武功动画"),
+            HurtType=g("伤害类型"),
+            AttackAreaType=g("攻击范围类型"),
+            NeedMP=g("消耗内力"),
+            WithPoison=g("敌人中毒"),
+            Attack=arr("威力"),
+            SelectDistance=arr("移动范围"),
+            AttackDistance=arr("杀伤范围"),
+            AddMP=arr("加内力"),
+            HurtMP=arr("杀伤内力"),
+        )
     values = [_int(v) for v in row.values()]
     if len(values) < 64:
         values.extend([0] * (64 - len(values)))
@@ -123,6 +147,72 @@ ITEM_FIELDS = [
 
 
 def item_from_row(row: Mapping) -> ItemDef:
+    if "编号" in row and ("物品类型" in row or "加生命" in row):
+        def g(name, default=0):
+            return _int(row.get(name, default), default)
+
+        def arr_i(prefix):
+            return tuple(g(f"{prefix}{i}", -1) for i in range(1, 6))
+
+        def arr_c(prefix):
+            return tuple(g(f"{prefix}{i}") for i in range(1, 6))
+
+        return ItemDef(
+            ID=g("编号"),
+            Name=_text(row.get("物品名", "")),
+            Introduction=_text(row.get("物品说明", "")),
+            MagicID=g("练出武功", -1),
+            HiddenWeaponEffectID=g("暗器动画编号"),
+            User=g("使用人", -1),
+            EquipType=g("装备类型"),
+            ShowIntroduction=g("显示物品说明"),
+            ItemType=g("物品类型"),
+            UnKnown5=g("未知5"),
+            UnKnown6=g("未知6"),
+            UnKnown7=g("未知7"),
+            AddHP=g("加生命"),
+            AddMaxHP=g("加生命最大值"),
+            AddPoison=g("加中毒解毒"),
+            AddPhysicalPower=g("加体力"),
+            ChangeMPType=g("改变内力性质"),
+            AddMP=g("加内力"),
+            AddMaxMP=g("加内力最大值"),
+            AddAttack=g("加攻击力"),
+            AddSpeed=g("加轻功"),
+            AddDefence=g("加防御力"),
+            AddMedicine=g("加医疗"),
+            AddUsePoison=g("加使毒"),
+            AddDetoxification=g("加解毒"),
+            AddAntiPoison=g("加抗毒"),
+            AddFist=g("加拳掌"),
+            AddSword=g("加御剑"),
+            AddKnife=g("加耍刀"),
+            AddUnusual=g("加特殊兵器"),
+            AddHiddenWeapon=g("加暗器技巧"),
+            AddKnowledge=g("加武学常识"),
+            AddMorality=g("加品德"),
+            AddAttackTwice=g("加左右互搏"),
+            AddAttackWithPoison=g("加攻击带毒"),
+            OnlySuitableRole=g("仅修炼人物", -1),
+            NeedMPType=g("需内力性质"),
+            NeedMP=g("需内力"),
+            NeedAttack=g("需攻击力"),
+            NeedSpeed=g("需轻功"),
+            NeedUsePoison=g("需用毒"),
+            NeedMedicine=g("需医疗"),
+            NeedDetoxification=g("需解毒"),
+            NeedFist=g("需拳掌"),
+            NeedSword=g("需御剑"),
+            NeedKnife=g("需耍刀"),
+            NeedUnusual=g("需特殊兵器"),
+            NeedHiddenWeapon=g("需暗器"),
+            NeedIQ=g("需资质"),
+            NeedExp=g("需经验"),
+            NeedExpForMakeItem=g("练出物品需经验"),
+            NeedMaterial=g("需材料", -1),
+            MakeItem=arr_i("练出物品"),
+            MakeItemCount=arr_c("练出物品数量"),
+        )
     keys = list(row.keys())
     values = list(row.values())
     intro_idx = keys.index("物品说明") if "物品说明" in keys else (12 if len(values) >= 72 else 2)

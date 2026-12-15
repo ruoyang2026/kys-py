@@ -131,6 +131,10 @@ class RunNode:
     def set_deal_event(self, d: int):
         self.deal_event_ = d
 
+    @staticmethod
+    def set_use_virtual_stick(value):
+        RunNode.use_virtual_stick_ = 1 if int(value) else 0
+
     def set_is_dark(self, d: int):
         self.dark_ = d
 

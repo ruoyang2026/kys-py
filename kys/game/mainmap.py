@@ -89,10 +89,19 @@ class MainMapScene(Scene):
         self.walk_progress = 0.0
         self.man_pic_0 = 2501
         self.man_pic_count = 7
+        self.rest_pic_0 = 2529
+        self.rest_pic_count = 6
+        self.ship_pic_0 = 3715
+        self.ship_pic_count = 4
+        self.rest_time = 0.0
+        self.clouds = None
         self.path: list[tuple[int, int]] = []
         self.slot = -1
         self.save = None
         self._entrance_cell = None
+        self.pending_submap_id = -1
+        self.pending_submap_x = 0
+        self.pending_submap_y = 0
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -114,6 +123,14 @@ class MainMapScene(Scene):
         self.last_ticks = Engine.get_ticks()
         if self.slot >= 0:
             self.load_save(self.slot)
+        from .daynight import CloudGroup
+
+        tm = TextureManager.get_instance()
+        if tm.get_texture_group_count("cloud") > 0:
+            self.clouds = CloudGroup(100, MAINMAP_COORD_COUNT * self.tile_w * 2,
+                                     MAINMAP_COORD_COUNT * self.tile_h * 2)
+        else:
+            self.clouds = None
         from .story import StoryManager
 
         StoryManager.instance().init(self.save, self)
@@ -125,16 +142,85 @@ class MainMapScene(Scene):
         if not save.load(slot):
             return False
         self.save = save
+        self.slot = slot
         self.man_x = save.base.MainMapX
         self.man_y = save.base.MainMapY
         self.towards = save.base.FaceTowards
+        if save.base.InSubMap >= 0:
+            self.pending_submap_id = int(save.base.InSubMap)
+            self.pending_submap_x = int(save.base.SubMapX)
+            self.pending_submap_y = int(save.base.SubMapY)
+        else:
+            self.pending_submap_id = -1
+        self._entrance_cell = None
         from .story import StoryManager
 
         StoryManager.instance().init(save, self)
-        if save.base.InSubMap >= 0:
-            print(f"[kys-py] save slot {slot} is inside submap {save.base.InSubMap}; "
-                  f"submap rendering is not implemented yet")
         return True
+
+    def _submap_index_by_id(self, submap_id: int):
+        if self.save is None:
+            return None
+        for i in range(len(self.save.submaps)):
+            info = self.save.submap_info(i)
+            if int(info.get("ID", -1) or 0) == int(submap_id):
+                return i
+        return None
+
+    def _sync_from_save(self):
+        if self.save is None:
+            return
+        self.man_x = int(self.save.base.MainMapX)
+        self.man_y = int(self.save.base.MainMapY)
+        self.towards = int(self.save.base.FaceTowards)
+        self.path = []
+        self.walking = False
+        self.walk_progress = 0.0
+        self.step = 0
+        self._entrance_cell = None
+
+    def _consume_pending_submap(self) -> bool:
+        if self.save is None or self.pending_submap_id < 0:
+            return False
+        submap_id = int(self.pending_submap_id)
+        map_x, map_y = self.pending_submap_x, self.pending_submap_y
+        self.pending_submap_id = -1
+        index = self._submap_index_by_id(submap_id)
+        if index is None:
+            return False
+        from .subscene import SubScene
+
+        sub = SubScene(self.save, index)
+        if map_x >= 0 and map_y >= 0:
+            sub.man_x, sub.man_y = map_x, map_y
+        sub.towards = self.towards
+        result = sub.run()
+        self.towards = sub.towards
+        if result == SubScene.RESULT_LOADED_MAIN:
+            self._sync_from_save()
+        else:
+            self.save.base.InSubMap = -1
+            self.man_x = int(self.save.base.MainMapX)
+            self.man_y = int(self.save.base.MainMapY)
+            self.towards = sub.towards
+            self.path = []
+            self._entrance_cell = None
+        return True
+
+    def _after_subscene(self, sub, fallback):
+        if sub is not None and getattr(sub, "result_", None) == sub.RESULT_LOADED_MAIN:
+            self._sync_from_save()
+        else:
+            self.man_x, self.man_y = fallback
+            if sub is not None:
+                self.towards = sub.towards
+            self._entrance_cell = fallback
+        self.path = []
+
+    def is_water(self, x: int, y: int) -> bool:
+        if self.earth is None:
+            return False
+        return is_water(self.earth.at(x, y))
 
     @staticmethod
     def is_out_line(x: int, y: int) -> bool:
@@ -233,6 +319,7 @@ class MainMapScene(Scene):
         self.walk_started = Engine.get_ticks()
         self.walk_progress = 0.0
         self.walking = True
+        self.rest_time = 0.0
         return True
 
     def _can_enter(self, info: dict) -> bool:
@@ -297,10 +384,7 @@ class MainMapScene(Scene):
             sub.man_x = int(info.get("EntranceX", 32) or 32)
             sub.man_y = int(info.get("EntranceY", 32) or 32)
             sub.run()
-            self.man_x, self.man_y = ret
-            self.towards = sub.towards
-            self._entrance_cell = ret
-            self.path = []
+            self._after_subscene(sub, ret)
             return True
         return False
 
@@ -322,12 +406,20 @@ class MainMapScene(Scene):
         return True
 
     def update_frame(self):
+        if self.pending_submap_id >= 0:
+            self._consume_pending_submap()
         eng = Engine.get_instance()
         now = eng.get_ticks()
         dt = min(100.0, now - self.last_ticks)
         # C++ starts the next step only after walking or key_walk_delay (20ms).
         self.last_ticks = now
         self.fps = 1000.0 / dt if dt > 0 else 0.0
+        from .daynight import DayNightSystem
+
+        dn = DayNightSystem.get_instance()
+        dn.back_run()
+        if self.clouds is not None:
+            self.clouds.flow()
         if not self.walking:
             direction = self._held_dir()
             if direction:
@@ -357,6 +449,9 @@ class MainMapScene(Scene):
                         self.path = []
             else:
                 self.step = 0
+                self.rest_time += dt
+        else:
+            self.rest_time = 0.0
 
     def _draw_prebaked(self, eng, cx, cy, off_x, off_y):
         tm = TextureManager.get_instance()
@@ -455,10 +550,27 @@ class MainMapScene(Scene):
         for _, ent, px, py in buildings:
             eng.render_texture(ent[0], px - ent[1], py - ent[2])
 
-        man_pic = self.man_pic_0 + self.towards * self.man_pic_count + self.step
+        if self.is_water(self.man_x, self.man_y):
+            man_pic = (self.ship_pic_0 + self.towards * self.ship_pic_count
+                       + (self.step % self.ship_pic_count))
+        elif self.walking:
+            man_pic = self.man_pic_0 + self.towards * self.man_pic_count + self.step
+        elif self.rest_time >= 200.0:
+            rest_frame = int((self.rest_time - 200.0) // 15) % self.rest_pic_count
+            man_pic = self.rest_pic_0 + self.towards * self.rest_pic_count + rest_frame
+        else:
+            man_pic = self.man_pic_0 + self.towards * self.man_pic_count
         man = self._tex(man_pic)
         if man and man[0] is not None:
             eng.render_texture(man[0], cx - man[1], cy - man[2])
+        from .daynight import DayNightSystem, apply_ambient_and_lantern
+
+        lighting = DayNightSystem.get_instance().get_lighting()
+        apply_ambient_and_lantern(target, lighting["ambient"],
+                                  (cx, cy - th * 3), self.tile_w * 8)
+        if self.clouds is not None:
+            self.clouds.draw(target, self.man_x, self.man_y, tw, th, cx, cy,
+                             TextureManager.get_instance())
         self.end_world()
 
         if self.debug:
@@ -485,9 +597,8 @@ class MainMapScene(Scene):
         if 100 <= result < 200:
             self.save_game(result - 100)
         elif 0 <= result < 100:
-            self.load_save(result)
-            self.path = []
-            self._entrance_cell = None
+            if self.load_save(result) and self.pending_submap_id >= 0:
+                self._consume_pending_submap()
 
     def open_shop(self, shop_id: int = 0):
         if self.save is None:

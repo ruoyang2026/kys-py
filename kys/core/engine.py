@@ -95,6 +95,25 @@ class Engine:
     def get_main_texture(self):
         return self.main_surface
 
+    def set_fullscreen(self, fullscreen: bool):
+        self.fullscreen = bool(fullscreen)
+        if not self.inited or self.window is None:
+            return
+        try:
+            flags = pygame.RESIZABLE | (pygame.FULLSCREEN if fullscreen else 0)
+            self.window = pygame.display.set_mode((self.ui_w, self.ui_h), flags)
+        except Exception:
+            pass
+
+    def setFullScreen(self, fullscreen: bool):
+        self.set_fullscreen(fullscreen)
+
+    def set_texture_top_left_highlight_enabled(self, enabled: bool):
+        self.texture_top_left_highlight = bool(enabled)
+
+    def setTextureTopLeftHighlightEnabled(self, enabled: bool):
+        self.set_texture_top_left_highlight_enabled(enabled)
+
     def set_render_target(self, target):
         if isinstance(target, str):
             target = self.tex_map[target].surf

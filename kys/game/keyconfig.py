@@ -86,6 +86,22 @@ def is_down(pressed, code: int) -> bool:
     return 0 <= key < len(pressed) and bool(pressed[key])
 
 
+def to_event_key(code: int) -> int:
+    from ..core import events
+
+    code = to_pygame_code(int(code))
+    special = {
+        273: events.K_LEFT, 274: events.K_UP, 275: events.K_RIGHT,
+        276: events.K_DOWN, 13: events.K_RETURN, 32: events.K_SPACE,
+        27: events.K_ESCAPE,
+    }
+    if code in special:
+        return special[code]
+    if 65 <= code <= 90:
+        code += 32
+    return code
+
+
 def key_to_display(value: int) -> str:
     try:
         ch = chr(int(value))
