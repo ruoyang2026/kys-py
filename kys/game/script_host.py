@@ -1163,27 +1163,67 @@ class GameScriptHost:
             events[base + 6] = pic
             events[base + 7] = pic
 
+    def _anim_step(self, pics):
+        if self.headless or self.dry_run or self.sub_scene is None:
+            return
+        try:
+            eng = Engine.get_instance()
+            for fn in pics:
+                fn()
+                self.sub_scene.draw()
+                eng.present()
+        except Exception:
+            pass
+
     def _cifa_play_animation(self, *args):
         event_index, begin_pic, end_pic = (self._iv(args, i, 0) for i in range(3))
         if event_index == -1:
             if self.sub_scene is not None:
-                self.sub_scene.force_man_pic = int(end_pic) // 2
+                step = 1 if end_pic >= begin_pic else -1
+                seq = list(range(begin_pic // 2, end_pic // 2, step))
+                if not seq or seq[-1] != end_pic // 2:
+                    seq.append(end_pic // 2)
+                def set_man(pic):
+                    return lambda: setattr(self.sub_scene, "force_man_pic", pic)
+                self._anim_step([set_man(p) for p in seq])
+                self.sub_scene.force_man_pic = end_pic // 2
         else:
+            step = 1 if end_pic >= begin_pic else -1
+            seq = list(range(begin_pic, end_pic, step))
+            if not seq or seq[-1] != end_pic:
+                seq.append(end_pic)
+            self._anim_step([(lambda pic=p: self._set_event_pic(event_index, pic))
+                             for p in seq])
             self._set_event_pic(event_index, end_pic)
         return 0
 
     def _cifa_play2_animation(self, *args):
         e1, b1, end1, e2, b2, end2 = (self._iv(args, i, 0) for i in range(6))
+        n = end1 - b1
+        step = 1 if n >= 0 else -1
+        seq = list(range(0, n, step)) + [n]
+        def setter(i):
+            return lambda: (self._set_event_pic(e1, b1 + i),
+                            self._set_event_pic(e2, b2 + i))
+        self._anim_step([setter(i) for i in seq])
         self._set_event_pic(e1, end1)
-        self._set_event_pic(e2, b2 + end1 - b1)
+        self._set_event_pic(e2, b2 + n)
         return 0
 
     def _cifa_play3_animation(self, *args):
         vals = [self._iv(args, i, 0) for i in range(7)]
         e1, b1, end1, e2, b2, e3, b3 = vals
+        n = end1 - b1
+        step = 1 if n >= 0 else -1
+        seq = list(range(0, n, step)) + [n]
+        def setter(i):
+            return lambda: (self._set_event_pic(e1, b1 + i),
+                            self._set_event_pic(e2, b2 + i),
+                            self._set_event_pic(e3, b3 + i))
+        self._anim_step([setter(i) for i in seq])
         self._set_event_pic(e1, end1)
-        self._set_event_pic(e2, b2 + end1 - b1)
-        self._set_event_pic(e3, b3 + end1 - b1)
+        self._set_event_pic(e2, b2 + n)
+        self._set_event_pic(e3, b3 + n)
         return 0
 
     def _cifa_check_role_morality(self, *args):
@@ -1289,6 +1329,32 @@ class GameScriptHost:
         index = self._iv(args, 0, 0)
         name = args[1]
         setting = len(args) >= 3
+        if kind == "shop":
+            if self.save is None or not (0 <= index < len(self.save.shop_list)):
+                return 0
+            shop = self.save.shop_list[index]
+            field = str(name)
+            lower = field.lower()
+            which = None
+            if lower.startswith("itemid") or lower.startswith("物品编号"):
+                which, base = "items", ("itemid", "物品编号")
+            elif lower.startswith("total") or lower.startswith("物品总量"):
+                which, base = "total", ("total", "物品总量")
+            elif lower.startswith("price") or lower.startswith("物品价格"):
+                which, base = "price", ("price", "物品价格")
+            if which is None:
+                return 0
+            suffix = field[len(base[0]):] if lower.startswith(base[0]) else field[len(base[1]):]
+            try:
+                idx = int(suffix) - 1
+            except ValueError:
+                idx = 0
+            if not (0 <= idx < 5):
+                return 0
+            if setting:
+                shop[which][idx] = int(args[2])
+                return 0
+            return int(shop[which][idx])
         if kind == "role":
             role = self._role(index)
             if role is None:
@@ -1382,9 +1448,25 @@ class GameScriptHost:
     def _cifa_setsubmapinfo(self, *args):
         return self._cifa_get_role_field(*args, kind="submap")
 
+    def _cifa_getshop(self, *args):
+        return self._cifa_get_role_field(*args, kind="shop")
+
+    def _cifa_setshop(self, *args):
+        return self._cifa_get_role_field(*args, kind="shop")
+
     def _cifa_autosave(self):
         if self.save is not None:
             try:
+                if self.sub_scene is not None:
+                    self.save.base.SubMapX = self.sub_scene.man_x
+                    self.save.base.SubMapY = self.sub_scene.man_y
+                    self.save.base.InSubMap = int(self.sub_scene.info.get("ID", -1) or -1)
+                    self.save.base.FaceTowards = self.sub_scene.towards
+                elif self.main_scene is not None:
+                    self.save.base.MainMapX = self.main_scene.man_x
+                    self.save.base.MainMapY = self.main_scene.man_y
+                    self.save.base.InSubMap = -1
+                    self.save.base.FaceTowards = self.main_scene.towards
                 self.save.save_all(11)
             except Exception:
                 pass
@@ -1408,7 +1490,123 @@ class GameScriptHost:
         try:
             from ..core.audio import Audio
 
-            Audio.get_instance().play_sound(int(self._iv(args, 0, 0)))
+            Audio.get_instance().play_sound(str(self._iv(args, 0, 0)))
+        except Exception:
+            pass
+        return 0
+
+    def _cifa_submap_view(self, *args):
+        if self.headless or self.dry_run or self.sub_scene is None:
+            return 0
+        x0, y0, x1, y1 = (self._iv(args, i, 0) for i in range(4))
+        try:
+            eng = Engine.get_instance()
+            scene = self.sub_scene
+            old = (scene.man_x, scene.man_y)
+            sx = 1 if x1 >= x0 else -1
+            sy = 1 if y1 >= y0 else -1
+            if x1 != x0:
+                for x in range(x0, x1, sx):
+                    scene.man_x, scene.man_y = x, y0
+                    scene.draw()
+                    eng.present()
+            if y1 != y0:
+                for y in range(y0, y1, sy):
+                    scene.man_x, scene.man_y = x1, y
+                    scene.draw()
+                    eng.present()
+            scene.man_x, scene.man_y = x1, y1
+            scene.draw()
+            eng.present()
+        except Exception:
+            pass
+        return 0
+
+    def _cifa_draw_rect(self, *args):
+        if self.headless or self.dry_run:
+            return 0
+        try:
+            Engine.get_instance().fill_color((0, 0, 128, 255),
+                                             self._iv(args, 0, 0), self._iv(args, 1, 0),
+                                             self._iv(args, 2, 0), self._iv(args, 3, 0))
+            Engine.get_instance().present()
+        except Exception:
+            pass
+        return 0
+
+    def _cifa_draw_string(self, *args):
+        if self.headless or self.dry_run:
+            return 0
+        try:
+            text = str(args[0]) if args else ""
+            Font.get_instance().draw(text, 20, self._iv(args, 1, 0),
+                                     self._iv(args, 2, 0), (255, 255, 255, 255))
+            Engine.get_instance().present()
+        except Exception:
+            pass
+        return 0
+
+    def _cifa_draw_image(self, group: str, *args):
+        if self.headless or self.dry_run:
+            return 0
+        try:
+            image_id = self._iv(args, 0, 0)
+            TextureManager.get_instance().render_texture(
+                group, image_id, self._iv(args, 1, 0), self._iv(args, 2, 0))
+            Engine.get_instance().present()
+        except Exception:
+            pass
+        return 0
+
+    def _cifa_delay(self, *args):
+        if self.headless or self.dry_run:
+            return 0
+        ms = self._iv(args, 0, 0)
+        if ms > 0:
+            time.sleep(ms / 1000.0)
+        return 0
+
+    def _cifa_call_event(self, *args):
+        event_id = self._iv(args, 0, -1)
+        if event_id < 0:
+            return 0
+        try:
+            from .story import StoryManager
+
+            sm = StoryManager.instance()
+            path = sm.find_event_cifa(event_id)
+            if not path:
+                return 0
+            ctx = {
+                "current_submap_id": self.current_submap_id,
+                "current_event_index": self.current_event_index,
+                "current_event_x": self.current_event_x,
+                "current_event_y": self.current_event_y,
+                "current_item_id": self.current_item_id,
+            }
+            return 1 if sm.run_cifa_file(path, self.sub_scene, ctx) else 0
+        except Exception:
+            return 0
+
+    def _cifa_ask_soft_star(self):
+        self._cifa_old_talk(2547 + _random.randint(0, 17), 114, 0)
+        return 0
+
+    def _cifa_runsql(self, *args):
+        if not args or self.save is None or not str(args[0]).strip().lower().startswith("update "):
+            return 0
+        conn = getattr(self.save, "conn", None)
+        if conn is None:
+            return 0
+        try:
+            conn.execute(str(args[0]))
+            conn.commit()
+            self.save.roles = self.save._rows("role")
+            self.save.items = self.save._rows("item")
+            self.save.magics = self.save._rows("magic")
+            self.save.submaps = self.save._rows("submap")
+            self.save.shops = self.save._rows("shop")
+            self.save._build_indexes()
         except Exception:
             pass
         return 0
@@ -1518,7 +1716,7 @@ class GameScriptHost:
             "zeroallmp": self._cifa_zero_all_mp,
             "setroleusepoison": lambda *a: self._cifa_set_role_field_simple(
                 self._iv(a, 0, 0), "UsePoison", self._iv(a, 1, 0)),
-            "submapviewfromto": lambda *a: 0,
+            "submapviewfromto": self._cifa_submap_view,
             "add3eventnum": self._cifa_add_3_event_num,
             "playanimation": self._cifa_play_animation,
             "checkrolemorality": self._cifa_check_role_morality,
@@ -1547,6 +1745,7 @@ class GameScriptHost:
                 self._iv(a, 0, 0), self._iv(a, 1, 0), "MaxHP", 999, "HP"),
             "setmptype": self._cifa_set_mp_type,
             "checkhave5item": self._cifa_check_have5,
+            "asksoftstar": self._cifa_ask_soft_star,
             "showmorality": self._cifa_show_morality,
             "showfame": self._cifa_show_fame,
             "openallsubmap": self._cifa_open_all_submap,
@@ -1554,6 +1753,7 @@ class GameScriptHost:
             "addfame": self._cifa_add_fame,
             "breakstonegate": self._cifa_break_stone_gate,
             "fightfortop": self._cifa_fight_for_top,
+            "callevent": self._cifa_call_event,
             "allleave": self._cifa_all_leave,
             "checksubmappic": self._cifa_check_submap_pic,
             "check14booksplaced": self._cifa_check_14_books,
@@ -1566,7 +1766,7 @@ class GameScriptHost:
             "getitemcountinbag": self._cifa_get_item_count,
             "getitemamount": self._cifa_get_item_count,
             "autosave": self._cifa_autosave,
-            "runsql": lambda *a: 0,
+            "runsql": self._cifa_runsql,
             "newtalk": self._cifa_talk,
             "getitemname": self._cifa_get_item_name,
             "getrolename": self._cifa_get_role_name,
@@ -1582,19 +1782,19 @@ class GameScriptHost:
             "setmagic": self._cifa_setmagic,
             "getsubmapinfo": self._cifa_getsubmapinfo,
             "setsubmapinfo": self._cifa_setsubmapinfo,
-            "getshop": lambda *a: 0,
-            "setshop": lambda *a: 0,
+            "getshop": self._cifa_getshop,
+            "setshop": self._cifa_setshop,
             "getteam": self._cifa_getteam,
             "setteam": self._cifa_setteam,
             "getkey": lambda *a: 0,
-            "delay": lambda *a: self.wait(int(a[0])) if a and not self.headless else 0,
-            "drawrect": lambda *a: 0,
-            "drawstring": lambda *a: 0,
+            "delay": self._cifa_delay,
+            "drawrect": self._cifa_draw_rect,
+            "drawstring": self._cifa_draw_string,
             "drawlength": self._cifa_draw_length,
             "showmessage": self._cifa_show_message,
             "menu": self._cifa_menu,
-            "drawmainimage": lambda *a: 0,
-            "drawheadimage": lambda *a: 0,
+            "drawmainimage": lambda *a: self._cifa_draw_image("smap", *a),
+            "drawheadimage": lambda *a: self._cifa_draw_image("head", *a),
             "setmainmapposition": lambda *a: (self.set_main_position(
                 self._iv(a, 0, 0), self._iv(a, 1, 0)), 0)[1],
             "additem": self._cifa_add_item,

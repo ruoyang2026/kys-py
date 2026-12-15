@@ -104,7 +104,12 @@ class StoryManager:
         from ..framework.cifa import CifaVM
 
         source = self._read_text(path)
-        CifaVM(source, self._host(sub_scene, context), {}).run()
+        host = self._host(sub_scene, context)
+        try:
+            CifaVM(source, host, {}).run()
+        finally:
+            if sub_scene is not None and hasattr(sub_scene, "force_man_pic"):
+                sub_scene.force_man_pic = -1
         return True
 
     def find_event_cifa(self, event_id: int):

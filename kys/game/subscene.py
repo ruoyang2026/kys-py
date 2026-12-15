@@ -60,6 +60,8 @@ class SubScene(Scene):
         self.npc_renderer = NpcRenderer(self.npcs)
         self.npc_interaction = NpcInteraction(self.npcs, self._dispatch_npc_event)
         self.npc_anim_timer = 0.0
+        self.force_man_pic = -1
+        self.dark_scene = False
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -491,7 +493,10 @@ class SubScene(Scene):
             target.blits(ground, doreturn=False)
             eng.render_times += len(ground)
 
-        man_pic = self.man_pic_0 + self.towards * self.man_pic_count + self.step
+        if getattr(self, "force_man_pic", -1) != -1:
+            man_pic = int(self.force_man_pic)
+        else:
+            man_pic = self.man_pic_0 + self.towards * self.man_pic_count + self.step
         man = self._tex(man_pic)
         if man and man[0] is not None:
             if self.walking:
