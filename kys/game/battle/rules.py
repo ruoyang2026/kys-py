@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 
+from .. import types as shared_types
 from .content import ContentRepository
 from .grid import BattleGrid, cal_distance, trunc_div
 from .model import BattleConstants, ItemDef, MagicDef, clamp_int
@@ -38,44 +39,33 @@ class BattleRules:
             self._level_up_list.extend([60000] * (need - len(self._level_up_list)))
         return self._level_up_list
 
+    def _shared_values(self) -> dict:
+        return {
+            name: getattr(self.constants, name)
+            for name in (
+                "Level", "Exp", "HP", "MP", "PhysicalPower", "Poison",
+                "Attack", "Defence", "Speed", "Medicine", "UsePoison",
+                "Detoxification", "AntiPoison", "Fist", "Sword", "Knife",
+                "Unusual", "HiddenWeapon", "Knowledge", "Morality",
+                "AttackWithPoison", "Fame", "IQ",
+            )
+        }
+
     def get_level_up_exp(self, unit) -> int:
-        if unit.Level <= 0 or unit.Level >= self.constants.Level:
-            return INT_MAX
-        return self._level_up_values()[unit.Level - 1]
+        return shared_types.get_level_up_exp(
+            unit, self._shared_values(), self._level_up_values())
 
     def can_level_up(self, unit) -> bool:
-        if 1 <= unit.Level <= self.constants.Level:
-            if unit.Exp >= self.get_level_up_exp(unit):
-                return True
-        return False
+        return shared_types.can_level_up(
+            unit, self._shared_values(), self._level_up_values())
 
     def level_up(self, unit) -> None:
-        unit.Exp -= self._level_up_values()[unit.Level - 1]
-        unit.Level += 1
-        rng = self.rng
-        unit.PhysicalPower = self.constants.PhysicalPower
-        unit.MaxHP += unit.IncLife * 3 + rng.rand_int(6)
-        unit.HP = unit.MaxHP
-        unit.MaxMP += 20 + rng.rand_int(6)
-        unit.MP = unit.MaxMP
-        unit.Hurt = 0
-        unit.Poison = 0
-        unit.Attack += rng.rand_int(7)
-        unit.Speed += rng.rand_int(7)
-        unit.Defence += rng.rand_int(7)
-        for attr, limit, max_inc in (
-            ("Medicine", 0, 3), ("Detoxification", 0, 3),
-            ("UsePoison", 0, 3), ("Fist", 10, 3), ("Sword", 10, 3),
-            ("Knife", 10, 3), ("Unusual", 10, 3), ("HiddenWeapon", 10, 3),
-        ):
-            value = getattr(unit, attr)
-            if value > limit:
-                setattr(unit, attr, value + 1 + rng.rand_int(max_inc))
-        self.limit(unit)
+        shared_types.level_up(
+            unit, self.rng, self._shared_values(), self._level_up_values())
 
     def can_finished_item(self, unit) -> bool:
         item = self.content.item(unit.PracticeItem) if unit.PracticeItem >= 0 else None
-        return unit.ExpForItem >= self.get_finished_exp_for_item(unit, item)
+        return shared_types.can_finished_item(unit, item)
 
     def _item(self, item_id: int):
         if item_id is None or item_id < 0:
@@ -355,6 +345,21 @@ class BattleRules:
             self.learn_magic(unit, item.MagicID)
             unit.ExpForItem -= need_item_exp
         self.limit(unit)
+
+    def can_use_item(self, unit, item: ItemDef) -> bool:
+        return shared_types.can_use_item(unit, item)
+
+    def get_finished_exp_for_item(self, unit, item: ItemDef) -> int:
+        return shared_types.get_finished_exp_for_item(unit, item)
+
+    def learn_magic(self, unit, magic_id: int) -> int:
+        return shared_types.learn_magic(unit, magic_id)
+
+    def limit(self, unit) -> None:
+        shared_types.limit(unit, self._shared_values())
+
+    def use_item(self, unit, item: ItemDef) -> None:
+        shared_types.use_item(unit, item, self._shared_values())
 
 
 def _clamp(current, min_value, max_value):

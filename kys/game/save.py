@@ -37,6 +37,12 @@ BASE_FIELDS = [
     "Team0", "Team1", "Team2", "Team3", "Team4", "Team5",
 ]
 
+BASE_COLUMNS = [
+    "乘船", "子场景内", "主地图X", "主地图Y", "子场景X", "子场景Y",
+    "面朝方向", "船X", "船Y", "船X1", "船Y1", "内部编码",
+    "队友1", "队友2", "队友3", "队友4", "队友5", "队友6",
+]
+
 ROLE_FIELDS = [
     "ID", "HeadID", "IncLife", "UnUse", "Name", "Nick", "Sexual", "Level",
     "Exp", "HP", "MaxHP", "Hurt", "Poison", "PhysicalPower", "ExpForMakeItem",
@@ -50,6 +56,20 @@ ROLE_FIELDS = [
     "PracticeItem", "ExpForItem",
 ] + [f"MagicID{i}" for i in range(10)] + [f"MagicLevel{i}" for i in range(10)] \
   + [f"TakingItem{i}" for i in range(4)] + [f"TakingItemCount{i}" for i in range(4)]
+
+ROLE_COLUMNS = [
+    "编号", "头像", "生命成长", "无用", "名字", "外号", "性别", "等级",
+    "经验", "生命", "生命最大值", "内伤", "中毒", "体力", "物品修炼点数",
+    "武器", "防具",
+    "装备武功1", "装备武功2", "装备武功3", "装备武功4",
+    "二组装备武功1", "二组装备武功2", "二组装备武功3", "二组装备武功4",
+    "装备物品", "内力性质", "内力", "内力最大值", "攻击力", "轻功",
+    "防御力", "医疗", "用毒", "解毒", "抗毒",
+    "拳掌", "御剑", "耍刀", "特殊", "暗器",
+    "武学常识", "品德", "攻击带毒", "左右互搏", "声望", "资质",
+    "修炼物品", "修炼点数",
+] + [f"所会武功{i}" for i in range(1, 11)] + [f"武功等级{i}" for i in range(1, 11)] \
+  + [f"携带物品{i}" for i in range(1, 5)] + [f"携带物品数量{i}" for i in range(1, 5)]
 
 ITEM_FIELDS = ["ID", "Name", "Introduction"]
 MAGIC_FIELDS = ["ID", "Name"]
@@ -126,13 +146,16 @@ class Save:
             return False
         if row is None:
             return False
-        values = list(row) + [0] * 18
+        cur = conn.execute("select * from base limit 1")
+        base_cols = [d[0] for d in cur.description]
+        base_row = dict(zip(base_cols, row))
         base = BaseInfo()
         for i, name in enumerate(BASE_FIELDS):
+            raw = base_row.get(BASE_COLUMNS[i], row[i] if i < len(row) else 0)
             if name.startswith("Team"):
-                base.Team[int(name[4:])] = int(values[i])
+                base.Team[int(name[4:])] = int(raw or 0)
             else:
-                setattr(base, name, int(values[i]))
+                setattr(base, name, int(raw or 0))
         self.base = base
         self.bag = [tuple(r) for r in conn.execute("select * from bag")]
         self.roles = self._rows("role")
@@ -145,12 +168,17 @@ class Save:
         return True
 
     @staticmethod
-    def _map_row(row: dict, fields: list[str]) -> dict:
+    def _map_row(row: dict, fields: list[str], columns: list[str] | None = None) -> dict:
         values = list(row.values())
+        if columns:
+            return {
+                name: row.get(columns[i], values[i] if i < len(values) else 0)
+                for i, name in enumerate(fields)
+            }
         return {name: values[i] for i, name in enumerate(fields) if i < len(values)}
 
     def _build_indexes(self):
-        self.role_list = [self._map_row(r, ROLE_FIELDS) for r in self.roles]
+        self.role_list = [self._map_row(r, ROLE_FIELDS, ROLE_COLUMNS) for r in self.roles]
         self.role_by_id = {int(r["ID"]): r for r in self.role_list if "ID" in r}
         self.item_index = {}
         self.item_rows = {}
@@ -161,7 +189,7 @@ class Save:
                 texts = [v for v in vals[2:] if isinstance(v, str) and len(v) > 1]
                 intro = max(texts, key=len) if texts else ""
                 self.item_index[int(vals[0])] = (name, intro)
-                self.item_rows[int(vals[0])] = dict(r)
+                self.item_rows[int(vals[0])] = r
         self.magic_index = {}
         for r in self.magics:
             vals = list(r.values())
@@ -188,24 +216,85 @@ class Save:
     def magic_name(self, magic_id: int) -> str:
         return self.magic_index.get(magic_id, f"武功{magic_id}")
 
-    def item_effect(self, item_id: int) -> dict:
-        row = self.item_rows.get(item_id, {})
-        return {
-            "HP": int(row.get("加生命", 0) or 0),
-            "MaxHP": int(row.get("加生命最大值", 0) or 0),
-            "MP": int(row.get("加内力", 0) or 0),
-            "MaxMP": int(row.get("加内力最大值", 0) or 0),
-            "Magic": int(row.get("练出武功", -1) or -1),
-            "User": int(row.get("使用人", -1) or -1),
-        }
+    def item_def(self, item_id: int):
+        row = self.item_rows.get(int(item_id))
+        if row is None:
+            return None
+        from .battle.content import item_from_row
+
+        return item_from_row(row)
+
+    def magic_def(self, magic_id: int):
+        magic_id = int(magic_id)
+        for row in self.magics:
+            vals = list(row.values())
+            if vals and int(vals[0]) == magic_id:
+                from .battle.content import magic_from_row
+
+                return magic_from_row(row)
+        return None
+
+    def role_state(self, role_id: int):
+        row = self.role_by_id.get(int(role_id))
+        if row is None:
+            return None
+        from .types import RoleState
+
+        return RoleState.from_row(row)
+
+    def write_role_state(self, role) -> None:
+        row = self.role_by_id.get(int(role.ID))
+        if row is not None:
+            role.to_row(row)
+
+    def item_user(self, item_id: int) -> int:
+        row = self.item_rows.get(int(item_id), {})
+        raw = row.get("使用人", -1)
+        if raw is None or raw == "":
+            return -1
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return -1
+
+    def set_item_user(self, item_id: int, user_id: int) -> None:
+        row = self.item_rows.get(int(item_id))
+        if row is not None and "使用人" in row:
+            row["使用人"] = int(user_id)
 
     MONEY_ITEM_ID = 174
+
+    def special_item(self, key: str, default: int) -> int:
+        try:
+            from ..core.config import GameUtil
+
+            return GameUtil.get_instance().get_int("constant", key, default)
+        except Exception:
+            return default
 
     def bag_count(self, item_id: int) -> int:
         return sum(int(cnt) for iid, cnt in self.bag if int(iid) == item_id)
 
+    def arrange_bag(self) -> None:
+        counts: dict[int, int] = {}
+        for iid, cnt in self.bag:
+            iid = int(iid)
+            cnt = int(cnt)
+            if iid >= 0 and cnt > 0:
+                counts[iid] = counts.get(iid, 0) + cnt
+        bag_len = len(self.bag)
+        slots = [(-1, 0)] * bag_len
+        for i, iid in enumerate(sorted(counts)):
+            if i >= bag_len:
+                break
+            slots[i] = (iid, counts[iid])
+        self.bag = slots
+
     def add_item(self, item_id: int, count: int) -> int:
-        if count <= 0:
+        if item_id < 0 or count == 0:
+            return 0
+        if count < 0:
+            self.remove_item(item_id, -count)
             return 0
         for i, (iid, cnt) in enumerate(self.bag):
             if int(iid) == item_id:
@@ -218,6 +307,8 @@ class Save:
         return count
 
     def remove_item(self, item_id: int, count: int = 1) -> bool:
+        if count <= 0:
+            return True
         left = count
         for i, (iid, cnt) in enumerate(self.bag):
             if int(iid) != item_id:
@@ -228,6 +319,7 @@ class Save:
             left -= take
             if left <= 0:
                 break
+        self.arrange_bag()
         return left <= 0
 
     def spend_money(self, amount: int) -> bool:
@@ -235,17 +327,7 @@ class Save:
             return True
         if self.bag_count(self.MONEY_ITEM_ID) < amount:
             return False
-        left = amount
-        for i, (iid, cnt) in enumerate(self.bag):
-            if int(iid) != self.MONEY_ITEM_ID:
-                continue
-            take = min(left, int(cnt))
-            rest = int(cnt) - take
-            self.bag[i] = (self.MONEY_ITEM_ID, rest) if rest > 0 else (-1, 0)
-            left -= take
-            if left <= 0:
-                break
-        return left <= 0
+        return self.remove_item(self.MONEY_ITEM_ID, amount)
 
     def _load_submap_arrays(self):
         layers = self.zip_entries.get("s1.grp")
@@ -311,11 +393,13 @@ class Save:
                 values = [base.InShip, base.InSubMap, base.MainMapX, base.MainMapY,
                           base.SubMapX, base.SubMapY, base.FaceTowards, base.ShipX,
                           base.ShipY, base.ShipX1, base.ShipY1, base.Encode] + list(base.Team)
+                vmap = dict(zip(BASE_COLUMNS, values))
                 cur = conn.execute("select * from base limit 1")
                 cols = [d[0] for d in cur.description]
-                if cols:
-                    sets = ",".join(f'"{c}"=?' for c in cols)
-                    conn.execute(f"update base set {sets}", values[:len(cols)])
+                upd_cols = [c for c in cols if c in vmap]
+                if upd_cols:
+                    sets = ",".join(f'"{c}"=?' for c in upd_cols)
+                    conn.execute(f"update base set {sets}", tuple(vmap[c] for c in upd_cols))
             if bag is not None:
                 cur = conn.execute("select * from bag limit 1")
                 cols = [d[0] for d in cur.description]
@@ -332,10 +416,16 @@ class Save:
                 if cols and rowids:
                     for rid, role in zip(rowids, roles):
                         values = [role.get(name, 0) for name in ROLE_FIELDS]
-                        known = cols[:len(values)]
-                        sets = ",".join(f'"{c}"=?' for c in known)
+                        vmap = dict(zip(ROLE_COLUMNS, values))
+                        for c in cols:
+                            if c in role:
+                                vmap[c] = role[c]
+                        upd_cols = [c for c in cols if c in vmap]
+                        if not upd_cols:
+                            continue
+                        sets = ",".join(f'"{c}"=?' for c in upd_cols)
                         conn.execute(f"update role set {sets} where rowid=?",
-                                     tuple(values) + (rid,))
+                                     tuple(vmap[c] for c in upd_cols) + (rid,))
             if shops is not None:
                 cur = conn.execute("select * from shop limit 1")
                 cols = [d[0] for d in cur.description]
@@ -394,6 +484,17 @@ class Save:
         except OSError:
             return False
         return True
+
+    def save_all(self, slot: int, story=None) -> bool:
+        self.arrange_bag()
+        if story is None:
+            story = self.story
+        return self.write(
+            slot, base=self.base, bag=self.bag, roles=self.role_list,
+            shops=self.shop_list, items=self.items, magics=self.magics,
+            submaps=self.submaps, submap_layers=self.submap_layers,
+            submap_events=self.submap_events, story=story,
+        )
 
     def _rows(self, table: str) -> list[dict]:
         if self.conn is None:

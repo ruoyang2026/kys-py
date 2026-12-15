@@ -17,11 +17,16 @@ class Font:
         self.fontnamec = os.path.join(path, "font", "chinese.ttf")
         self.fontnamee = self.fontnamec
         self.stat_message = 0
-        self.simplified = 1
+        try:
+            self.simplified = GameUtil.get_instance().get_int(
+                "game", "simplified_chinese", 0)
+        except Exception:
+            self.simplified = 0
         self.font_buffer: dict[tuple[str, int], pygame.font.Font] = {}
         self.buffer: dict[tuple[str, int], pygame.Surface] = {}
         self.t2s_buffer: dict[str, str] = {}
         self.cc_map: dict[str, str] = {}
+        self.ts_phrases: list[tuple[str, str]] = []
         self._load_cc()
 
     @classmethod
@@ -30,20 +35,31 @@ class Font:
             cls._inst = cls()
         return cls._inst
 
-    def _load_cc(self):
-        path = os.path.join(GameUtil.PATH(), "cc", "TSCharacters.txt")
+    @staticmethod
+    def _read_cc_file(path: str):
+        pairs = []
         if not os.path.exists(path):
-            return
+            return pairs
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
                 for line in f:
-                    parts = line.split()
-                    if len(parts) >= 2:
-                        src, dst = parts[0], parts[1]
-                        if len(src) == 1 and len(dst) == 1:
-                            self.cc_map[src] = dst
+                    parts = line.rstrip("\r\n").split("\t")
+                    if len(parts) < 2:
+                        parts = line.split()
+                    if len(parts) >= 2 and parts[0] and parts[1]:
+                        pairs.append((parts[0], parts[1]))
         except Exception:
             pass
+        return pairs
+
+    def _load_cc(self):
+        base = os.path.join(GameUtil.PATH(), "cc")
+        chars = self._read_cc_file(os.path.join(base, "TSCharacters.txt"))
+        for src, dst in chars:
+            if len(src) == 1 and len(dst) == 1:
+                self.cc_map[src] = dst
+        phrases = self._read_cc_file(os.path.join(base, "TSPhrases.txt"))
+        self.ts_phrases = sorted(phrases, key=lambda pair: len(pair[0]), reverse=True)
 
     def set_fonts(self, main: str, fallback: str = ""):
         if main:
@@ -63,7 +79,12 @@ class Font:
             return text
         out = self.t2s_buffer.get(text)
         if out is None:
-            out = "".join(self.cc_map.get(ch, ch) for ch in text)
+            out = text
+            for src, dst in self.ts_phrases:
+                if src in out:
+                    out = out.replace(src, dst)
+            if self.cc_map:
+                out = "".join(self.cc_map.get(ch, ch) for ch in out)
             self.t2s_buffer[text] = out
         return out
 

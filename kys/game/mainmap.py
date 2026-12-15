@@ -44,14 +44,14 @@ def is_water(v: int) -> bool:
 
 
 class MapLayer:
-    def __init__(self, path: str, coord: int = MAINMAP_COORD_COUNT):
+    def __init__(self, path: str, coord: int = MAINMAP_COORD_COUNT, divide: bool = True):
         self.coord = coord
         self.data = [0] * (coord * coord)
         if os.path.exists(path):
             raw = open(path, "rb").read()
             n = min(len(raw) // 2, coord * coord)
             vals = struct.unpack("<" + "h" * n, raw[: n * 2])
-            self.data[:n] = [v // 2 for v in vals]
+            self.data[:n] = [(v // 2 if divide else v) for v in vals]
 
     def at(self, x: int, y: int) -> int:
         if 0 <= x < self.coord and 0 <= y < self.coord:
@@ -76,6 +76,10 @@ class MainMapScene(Scene):
         self.earth = None
         self.surface = None
         self.building = None
+        self.build_x = None
+        self.build_y = None
+        self.key_walk_delay = 20.0
+        self.last_pressed_ticks = 0.0
         self.tex_tab = []
         self.walking = False
         self.walk_from = (0, 0)
@@ -99,6 +103,8 @@ class MainMapScene(Scene):
         self.earth = MapLayer(path + "earth.002")
         self.surface = MapLayer(path + "surface.002")
         self.building = MapLayer(path + "building.002")
+        self.build_x = MapLayer(path + "buildx.002", divide=False)
+        self.build_y = MapLayer(path + "buildy.002", divide=False)
         self.tex_tab = [None] * 4096
         w = game.get_int("game", "render_width", 1280)
         h = game.get_int("game", "render_height", 720)
@@ -130,18 +136,21 @@ class MainMapScene(Scene):
                   f"submap rendering is not implemented yet")
         return True
 
+    @staticmethod
+    def is_out_line(x: int, y: int) -> bool:
+        return x < 0 or x >= MAINMAP_COORD_COUNT or y < 0 or y >= MAINMAP_COORD_COUNT
+
+    def is_building(self, x: int, y: int) -> bool:
+        if self.is_out_line(x, y):
+            return False
+        bx = self.build_x.at(x, y) if self.build_x is not None else 0
+        by = self.build_y.at(x, y) if self.build_y is not None else 0
+        if self.is_out_line(bx, by):
+            return False
+        return self.building.at(bx, by) > 0
+
     def can_walk(self, x: int, y: int) -> bool:
-        if x < 0 or x >= MAINMAP_COORD_COUNT or y < 0 or y >= MAINMAP_COORD_COUNT:
-            return False
-        if self.building.data[x + y * MAINMAP_COORD_COUNT] > 0:
-            return False
-        for layer in (self.earth, self.surface):
-            v = layer.data[x + y * MAINMAP_COORD_COUNT]
-            if v <= 0:
-                continue
-            if is_water(v) or is_wall_tile(v):
-                return False
-        return True
+        return not (self.is_out_line(x, y) or self.is_building(x, y))
 
     def _walk_offset(self):
         if not self.walking:
@@ -153,9 +162,17 @@ class MainMapScene(Scene):
                 -int(round((dx + dy) * self.tile_h * p)))
 
     def _held_dir(self):
-        keys = pygame.key.get_pressed()
-        for key, value in KEY_TO_DIR.items():
-            if keys[key]:
+        from .keyconfig import is_down, load_keys
+
+        pressed = pygame.key.get_pressed()
+        keys = load_keys()
+        for code, value in (
+            (keys.Left, (-1, 0, TOWARDS_LEFT_UP)),
+            (keys.Right, (1, 0, TOWARDS_RIGHT_DOWN)),
+            (keys.Up, (0, -1, TOWARDS_RIGHT_UP)),
+            (keys.Down, (0, 1, TOWARDS_LEFT_DOWN)),
+        ):
+            if is_down(pressed, code):
                 return value
         return None
 
@@ -218,31 +235,74 @@ class MainMapScene(Scene):
         self.walking = True
         return True
 
-    def _check_entrance(self):
-        if self.save is None:
-            return
-        if self._entrance_cell == (self.man_x, self.man_y):
-            return
-        self._entrance_cell = None
+    def _can_enter(self, info: dict) -> bool:
+        condition = int(info.get("EntranceCondition", 0) or 0)
+        if condition == 0:
+            return True
+        if condition == 2:
+            for rid in self.save.base.Team:
+                rid = int(rid)
+                if rid < 0:
+                    continue
+                role = self.save.role_by_id.get(rid)
+                if role is not None and int(role.get("Speed", 0) or 0) >= 70:
+                    return True
+            return False
+        return False
+
+    def _entrance_index_at(self, x: int, y: int):
         for i in range(len(self.save.submaps)):
             info = self.save.submap_info(i)
             x1 = int(info.get("MainEntranceX1", -1))
             y1 = int(info.get("MainEntranceY1", -1))
             x2 = int(info.get("MainEntranceX2", -1))
             y2 = int(info.get("MainEntranceY2", -1))
-            if x1 < 0 or y1 < 0 or x2 < 0 or y2 < 0:
-                continue
-            if min(x1, x2) <= self.man_x <= max(x1, x2) \
-                    and min(y1, y2) <= self.man_y <= max(y1, y2):
-                from .subscene import SubScene
+            if (x == x1 and y == y1) or (x == x2 and y == y2):
+                return i
+        return None
 
-                ret = (self.man_x, self.man_y)
-                sub = SubScene(self.save, i)
-                sub.run()
-                self.man_x, self.man_y = ret
-                self._entrance_cell = ret
-                self.path = []
-                return
+    def _check_entrance(self, x: int | None = None, y: int | None = None,
+                        only_check: bool = False) -> bool:
+        if self.save is None:
+            return False
+        if x is None:
+            x = self.man_x
+        if y is None:
+            y = self.man_y
+        if not only_check and self._entrance_cell == (x, y):
+            return False
+        if not only_check:
+            self._entrance_cell = None
+        for i in range(len(self.save.submaps)):
+            info = self.save.submap_info(i)
+            x1 = int(info.get("MainEntranceX1", -1))
+            y1 = int(info.get("MainEntranceY1", -1))
+            x2 = int(info.get("MainEntranceX2", -1))
+            y2 = int(info.get("MainEntranceY2", -1))
+            if not ((x == x1 and y == y1) or (x == x2 and y == y2)):
+                continue
+            can_enter = self._can_enter(info)
+            if only_check:
+                return True
+            if not can_enter:
+                continue
+            self.walking = False
+            self.walk_progress = 0.0
+            self.step = 0
+            self.save_game(11, set_slot=False)
+            from .subscene import SubScene
+
+            ret = (x, y)
+            sub = SubScene(self.save, i)
+            sub.man_x = int(info.get("EntranceX", 32) or 32)
+            sub.man_y = int(info.get("EntranceY", 32) or 32)
+            sub.run()
+            self.man_x, self.man_y = ret
+            self.towards = sub.towards
+            self._entrance_cell = ret
+            self.path = []
+            return True
+        return False
 
     def handle_frame_start(self) -> bool:
         if not self.walking or self.walk_duration <= 0:
@@ -265,14 +325,17 @@ class MainMapScene(Scene):
         eng = Engine.get_instance()
         now = eng.get_ticks()
         dt = min(100.0, now - self.last_ticks)
+        # C++ starts the next step only after walking or key_walk_delay (20ms).
         self.last_ticks = now
         self.fps = 1000.0 / dt if dt > 0 else 0.0
         if not self.walking:
             direction = self._held_dir()
             if direction:
                 self.path = []
-                if not self._start_walk(direction):
-                    self.step = 0
+                if now - self.last_pressed_ticks > self.key_walk_delay:
+                    self.last_pressed_ticks = now
+                    if not self._start_walk(direction):
+                        self.step = 0
             elif self.path:
                 nx, ny = self.path[0]
                 dx, dy = nx - self.man_x, ny - self.man_y
@@ -421,20 +484,33 @@ class MainMapScene(Scene):
         self.debug = old_debug
         if 100 <= result < 200:
             self.save_game(result - 100)
-        elif result >= 0:
+        elif 0 <= result < 100:
             self.load_save(result)
             self.path = []
             self._entrance_cell = None
 
-    def save_game(self, slot: int):
+    def open_shop(self, shop_id: int = 0):
+        if self.save is None:
+            return
+        from .ui import UIOverlay
+
+        overlay = UIOverlay(self.save, self.slot, shop_index=int(shop_id))
+        result = overlay.run()
+        if 100 <= result < 200:
+            self.save_game(result - 100)
+
+    def save_game(self, slot: int, set_slot: bool = True):
         if self.save is None:
             return
         self.save.base.MainMapX = self.man_x
         self.save.base.MainMapY = self.man_y
         self.save.base.InSubMap = -1
+        self.save.base.SubMapX = 0
+        self.save.base.SubMapY = 0
         self.save.base.FaceTowards = self.towards
-        self.save.write(slot, base=self.save.base, bag=self.save.bag)
-        self.slot = slot
+        self.save.save_all(slot)
+        if set_slot:
+            self.slot = slot
 
     def deal_event(self, e):
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F12:
@@ -465,4 +541,23 @@ class MainMapScene(Scene):
             b = (ay - ax) / 2
             tx = int(round(self.man_x + a))
             ty = int(round(self.man_y + b))
-            self.path = self.find_path(tx, ty)
+            if self.is_building(tx, ty):
+                bx = self.build_x.at(tx, ty)
+                by = self.build_y.at(tx, ty)
+                found = None
+                for ix in range(bx + 1, bx - 9, -1):
+                    if found:
+                        break
+                    for iy in range(by + 1, by - 9, -1):
+                        if self.is_out_line(ix, iy):
+                            continue
+                        if self.build_x.at(ix, iy) == bx and self.build_y.at(ix, iy) == by \
+                                and self._check_entrance(ix, iy, only_check=True):
+                            found = (ix, iy)
+                            break
+                if found:
+                    tx, ty = found
+            if self.can_walk(tx, ty):
+                self.path = self.find_path(tx, ty)
+            else:
+                self.path = []

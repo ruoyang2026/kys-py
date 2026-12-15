@@ -95,6 +95,7 @@ class GameScriptHost:
         self.flags = flags if flags is not None else {}
         self.content_repo = None
         self.last_settlement = None
+        self.pending_shop = None
 
     def set_flag(self, name, value=1):
         self.flags[str(name)] = value
@@ -148,22 +149,42 @@ class GameScriptHost:
         if self.save is not None:
             self.save.remove_item(item_id, count)
 
+    def _persist_slot(self) -> int:
+        return self.save.slot if int(self.save.slot) >= 0 else 0
+
+    def _save_after_change(self):
+        if self.save is None:
+            return
+        slot = self._persist_slot()
+        saver = getattr(self.save, "save_all", None)
+        if callable(saver):
+            saver(slot)
+        else:
+            self.save.write(slot, base=getattr(self.save, "base", None),
+                            bag=getattr(self.save, "bag", None),
+                            roles=getattr(self.save, "role_list", None),
+                            story=getattr(self.save, "story", None))
+
     def add_team(self, role_id: int):
         if self.save is None:
             return
+        if int(role_id) in [int(t) for t in self.save.base.Team]:
+            return
         for i in range(6):
             if int(self.save.base.Team[i]) < 0:
-                self.save.base.Team[i] = role_id
-                self.save.write(0, base=self.save.base)
+                self.save.base.Team[i] = int(role_id)
+                self._save_after_change()
                 return
 
     def remove_team(self, role_id: int):
         if self.save is None:
             return
         for i in range(6):
-            if int(self.save.base.Team[i]) == role_id:
-                self.save.base.Team[i] = -1
-                self.save.write(0, base=self.save.base)
+            if int(self.save.base.Team[i]) == int(role_id):
+                for j in range(i, 5):
+                    self.save.base.Team[j] = self.save.base.Team[j + 1]
+                self.save.base.Team[5] = -1
+                self._save_after_change()
                 return
 
     def battle(self, battle_id: int = 0, get_exp: int = 0) -> bool:
@@ -236,15 +257,18 @@ class GameScriptHost:
         if callable(refresh):
             refresh()
         try:
-            story = getattr(self.save, "story", None) or None
-            self.save.write(self.save.slot, base=self.save.base, bag=self.save.bag,
-                            roles=self.save.role_list, story=story)
+            self._save_after_change()
         except Exception:
             pass
         return result == 0
 
     def open_shop(self, shop_id: int = 0):
-        self.say("", "请从系统菜单打开商店。")
+        if self.save is None:
+            return
+        self.pending_shop = int(shop_id)
+        scene = self.sub_scene if self.sub_scene is not None else self.main_scene
+        if scene is not None and hasattr(scene, "open_shop"):
+            scene.open_shop(int(shop_id))
 
     def wait(self, ms: int):
         time.sleep(max(0, ms) / 1000.0)

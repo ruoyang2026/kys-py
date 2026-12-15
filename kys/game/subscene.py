@@ -16,6 +16,15 @@ from .npc import NpcInteraction, NpcRenderer, NpcStore
 SUBMAP_COORD = 64
 
 
+def _opt_int(value, default: int = -1) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 class SubScene(Scene):
     def __init__(self, save, submap_index: int):
         super().__init__()
@@ -32,6 +41,8 @@ class SubScene(Scene):
         self.debug = True
         self.last_ticks = 0.0
         self.fps = 0.0
+        self.key_walk_delay = 20.0
+        self.last_pressed_ticks = 0.0
         self.walking = False
         self.walk_from = (0, 0)
         self.walk_to = (0, 0)
@@ -71,16 +82,42 @@ class SubScene(Scene):
         idx = int(self.layers[3][x + y * SUBMAP_COORD])
         if idx < 0:
             return None
-        return self.save.submap_event(self.submap_index, idx)
+        getter = getattr(self.save, "submap_event", None)
+        if not callable(getter):
+            return None
+        return getter(self.submap_index, idx)
+
+    @staticmethod
+    def is_out_line(x: int, y: int) -> bool:
+        return not (0 <= x < SUBMAP_COORD and 0 <= y < SUBMAP_COORD)
+
+    def is_water(self, x: int, y: int) -> bool:
+        if self.is_out_line(x, y):
+            return False
+        num = int(self.layers[0][x + y * SUBMAP_COORD]) // 2
+        return ((179 <= num <= 181) or num == 261 or num == 511
+                or (662 <= num <= 665) or num == 674)
+
+    def is_building(self, x: int, y: int) -> bool:
+        if self.is_out_line(x, y):
+            return False
+        v = int(self.layers[1][x + y * SUBMAP_COORD])
+        return 0 < v < 9999
+
+    def is_fall(self, x: int, y: int) -> bool:
+        return False
+
+    def is_cannot_pass_event(self, x: int, y: int) -> bool:
+        if self.npcs.is_blocked_at(x, y):
+            return True
+        event = self._event_at(x, y)
+        return bool(event and (int(event.get("CannotWalk", 0) or 0) or self.is_building(x, y)))
 
     def can_walk(self, x: int, y: int) -> bool:
-        if not (0 <= x < SUBMAP_COORD and 0 <= y < SUBMAP_COORD):
+        if self.is_out_line(x, y):
             return False
-        if self.npcs.is_blocked_at(x, y):
-            return False
-        if int(self.layers[1][x + y * SUBMAP_COORD]) // 2 > 0:
-            return False
-        return True
+        return not (self.is_building(x, y) or self.is_water(x, y)
+                    or self.is_cannot_pass_event(x, y) or self.is_fall(x, y))
 
     def _walk_offset(self):
         if not self.walking:
@@ -110,16 +147,60 @@ class SubScene(Scene):
 
     def _check_exit(self) -> bool:
         for i in range(3):
-            ex = int(self.info.get(f"ExitX{i + 1}", -1) or -1)
-            ey = int(self.info.get(f"ExitY{i + 1}", -1) or -1)
+            ex = _opt_int(self.info.get(f"ExitX{i + 1}", -1))
+            ey = _opt_int(self.info.get(f"ExitY{i + 1}", -1))
             if ex == self.man_x and ey == self.man_y:
                 self.exit_with_result(0)
                 return True
         return False
 
+    def _submap_index_by_id(self, submap_id: int):
+        for i, row in enumerate(self.save.submaps):
+            vals = list(row.values())
+            if vals and int(vals[0]) == int(submap_id):
+                return i
+        return None
+
+    def _jump_submap(self) -> bool:
+        jump_id = _opt_int(self.info.get("JumpSubMap", -1))
+        if jump_id < 0:
+            return False
+        if self.man_x != _opt_int(self.info.get("JumpX", -1)) \
+                or self.man_y != _opt_int(self.info.get("JumpY", -1)):
+            return False
+        index = self._submap_index_by_id(jump_id)
+        if index is None:
+            return False
+        new_info = self.save.submap_info(index)
+        if int(self.info.get("MainEntranceX1", 0) or 0) != 0:
+            x = int(new_info.get("EntranceX", 32) or 32)
+            y = int(new_info.get("EntranceY", 32) or 32)
+        else:
+            x = int(new_info.get("JumpReturnX", 32) or 32)
+            y = int(new_info.get("JumpReturnY", 32) or 32)
+        self.submap_index = index
+        self.info = new_info
+        self.layers = self.save.submap_layers[index]
+        self.man_x, self.man_y = x, y
+        self.walking = False
+        self.walk_progress = 0.0
+        self.step = 0
+        self.tex_tab = [None] * 4096
+        self.npc_tex_cache = {}
+        self.npcs = NpcStore(self.save, index)
+        self.npc_renderer = NpcRenderer(self.npcs)
+        self.npc_interaction = NpcInteraction(self.npcs, self._dispatch_npc_event)
+        self.npcs.init_animations()
+        from .story import StoryManager
+
+        StoryManager.instance().on_submap_enter(self)
+        return True
+
     def _arrive(self) -> bool:
         self.npc_interaction.check_pass(self.man_x, self.man_y)
-        return self._check_exit()
+        if self._check_exit():
+            return True
+        return self._jump_submap()
 
     def handle_frame_start(self) -> bool:
         if not self.walking or self.walk_duration <= 0:
@@ -147,10 +228,20 @@ class SubScene(Scene):
             self.npcs.update_animations()
         if self.walking:
             return
-        keys = pygame.key.get_pressed()
-        for key, (dx, dy, towards) in KEY_TO_DIR.items():
-            if keys[key]:
-                self._start_walk(dx, dy, towards)
+        from .keyconfig import is_down, load_keys
+
+        pressed = pygame.key.get_pressed()
+        cfg = load_keys()
+        for code, (dx, dy, towards) in (
+            (cfg.Left, (-1, 0, TOWARDS_LEFT_UP)),
+            (cfg.Right, (1, 0, TOWARDS_RIGHT_DOWN)),
+            (cfg.Up, (0, -1, TOWARDS_RIGHT_UP)),
+            (cfg.Down, (0, 1, TOWARDS_LEFT_DOWN)),
+        ):
+            if is_down(pressed, code):
+                if now - self.last_pressed_ticks > self.key_walk_delay:
+                    self.last_pressed_ticks = now
+                    self._start_walk(dx, dy, towards)
                 break
         else:
             self.step = 0
@@ -299,9 +390,50 @@ class SubScene(Scene):
                 f"pos {self.man_x},{self.man_y}  FPS {self.fps:5.1f}",
                 18, self.world_w - 520, self.world_h - 26, (220, 220, 255, 255))
 
+    def open_shop(self, shop_id: int = 0):
+        if self.save is None:
+            return
+        from .ui import UIOverlay
+
+        overlay = UIOverlay(self.save, getattr(self.save, "slot", -1),
+                            shop_index=int(shop_id))
+        result = overlay.run()
+        if 100 <= result < 200:
+            slot = result - 100
+            self.save.base.SubMapX = self.man_x
+            self.save.base.SubMapY = self.man_y
+            self.save.base.InSubMap = _opt_int(self.info.get("ID", -1))
+            self.save.base.FaceTowards = self.towards
+            self.save.save_all(slot)
+            self.save.slot = slot
+
+    def open_ui(self):
+        if self.save is None:
+            return
+        self.walking = False
+        self.walk_progress = 0.0
+        self.step = 0
+        from .ui import UIOverlay
+
+        overlay = UIOverlay(self.save, getattr(self.save, "slot", -1))
+        result = overlay.run()
+        if overlay.used_item_id is not None:
+            self.use_item_on_facing(overlay.used_item_id)
+            return
+        if 100 <= result < 200:
+            slot = result - 100
+            self.save.base.SubMapX = self.man_x
+            self.save.base.SubMapY = self.man_y
+            self.save.base.InSubMap = _opt_int(self.info.get("ID", -1))
+            self.save.base.FaceTowards = self.towards
+            self.save.save_all(slot)
+            self.save.slot = slot
+
     def deal_event(self, e):
-        if e.type == events.EVENT_KEY_DOWN and e.key == events.K_ESCAPE:
-            self.exit_with_result(-1)
+        if ((e.type == events.EVENT_KEY_DOWN and e.key == events.K_ESCAPE)
+                or (e.type == events.EVENT_MOUSE_BUTTON_UP
+                    and e.button == events.BUTTON_RIGHT)):
+            self.open_ui()
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F1:
             self.debug = not self.debug
         if (e.type == events.EVENT_KEY_DOWN

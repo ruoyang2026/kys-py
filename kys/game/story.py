@@ -40,8 +40,14 @@ class StoryManager:
         if self.save is None:
             return
         self.save.story = {"flags": self.flags, "done": sorted(self.done)}
-        self.save.write(self.save.slot, base=self.save.base, bag=self.save.bag,
-                        story=self.save.story)
+        slot = self.save.slot if self.save.slot >= 0 else 0
+        saver = getattr(self.save, "save_all", None)
+        if callable(saver):
+            saver(slot, story=self.save.story)
+        else:
+            self.save.write(slot, base=self.save.base, bag=self.save.bag,
+                            roles=getattr(self.save, "role_list", None),
+                            story=self.save.story)
 
     def _load(self):
         self.loaded = True
