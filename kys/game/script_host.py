@@ -48,6 +48,110 @@ class SayBox(RunNode):
             self.exit_with_result(0)
 
 
+class TalkBox(RunNode):
+    """Ported from src/Talk.cpp: 4-line pages, portrait and left/right style."""
+
+    def __init__(self, text: str, head_id: int = -1, style: int = 0,
+                 voice: int = -1):
+        super().__init__()
+        self.text = str(text)
+        self.head_id = int(head_id)
+        self.style = int(style)
+        self.voice = int(voice)
+        if self.style in (2, 3):
+            self.head_id = -1
+        if self.style in (0, 5):
+            self.head_style = 0
+        elif self.style in (1, 4):
+            self.head_style = 1
+        else:
+            self.head_style = 0
+        self.y_ = 400 if (self.style % 2 != 0) else 0
+        self.lines: list[str] = []
+        self.current_line = 0
+        self.page_height = 4
+        self.frames = 0
+        self.dark_ = 1
+
+    @staticmethod
+    def wrap_text(text: str, width: int = 40) -> list[str]:
+        lines = []
+        for paragraph in str(text).replace("\r", "").split("\n"):
+            current = ""
+            units = 0
+            for ch in paragraph:
+                w = 2 if ord(ch) >= 128 else 1
+                if units + w > width and current:
+                    lines.append(current)
+                    current = ""
+                    units = 0
+                current += ch
+                units += w
+            lines.append(current)
+        if not lines:
+            lines = [""]
+        return lines
+
+    def on_entrance(self):
+        if self.voice >= 0:
+            try:
+                from ..core.audio import Audio
+
+                Audio.get_instance().play_voice(str(self.voice))
+            except Exception:
+                pass
+        self.lines = self.wrap_text(self.text)
+        self.current_line = 0
+
+    def draw(self):
+        if not self.text:
+            return
+        eng = Engine.get_instance()
+        tm = TextureManager.get_instance()
+        font = Font.get_instance()
+        w, h = eng.ui_w, eng.ui_h
+        dialog_width, portrait_width, margin = 530, 200, 20
+        max_dialog_x = max(margin, w - dialog_width - margin)
+        left_dialog_x = max(margin, min(w // 2 - 390, max_dialog_x))
+        right_dialog_x = max(margin, min(w // 2 - 140, max_dialog_x))
+        x = left_dialog_x
+        x_text = x + 25
+        if self.head_id >= 0:
+            if self.head_style == 0:
+                x = left_dialog_x
+                tm.render_texture("head", self.head_id, max(0, x - portrait_width),
+                                  self.y_ + 50)
+                x_text = x + 25
+            else:
+                x = right_dialog_x
+                x_text = x + 25
+                tm.render_texture("head", self.head_id,
+                                  min(w - portrait_width, x + dialog_width + 50),
+                                  self.y_ + 50)
+        eng.fill_color((0, 0, 0, 160), x, self.y_ + 65, dialog_width, 150)
+        end = min(self.current_line + self.page_height, len(self.lines))
+        for i in range(self.current_line, end):
+            font.draw(self.lines[i], 24, x_text,
+                      self.y_ + 75 + 34 * (i - self.current_line),
+                      (255, 255, 255, 255))
+
+    def deal_event(self, e):
+        if RunNode.is_press_ok(e):
+            self.advance()
+
+    def update_frame(self):
+        self.frames += 1
+        if os.environ.get("KYS_AUTO_DIALOG") and self.frames > 10:
+            self.advance()
+
+    def advance(self):
+        self.result_ = 0
+        if self.current_line + self.page_height >= len(self.lines):
+            self.set_exit(True)
+        else:
+            self.current_line += self.page_height
+
+
 class ChoiceBox(RunNode):
     def __init__(self, options: list[str]):
         super().__init__()
@@ -641,11 +745,19 @@ class GameScriptHost:
                     text = arg
             else:
                 nums.append(int(arg))
+        head = nums[0] if len(nums) > 0 else -1
+        style = nums[1] if len(nums) > 1 else -1
+        voice = nums[2] if len(nums) > 2 else -1
         self.last_talk = text
+        if voice < 0:
+            lines = self._talk_lines_load()
+            try:
+                voice = lines.index(text)
+            except ValueError:
+                voice = -1
         if self.headless or self.dry_run:
             return 0
-        speaker = ""
-        self.say(speaker, text)
+        TalkBox(text, head, style, voice).run()
         return 0
 
     def _talk_lines_load(self):
@@ -990,15 +1102,32 @@ class GameScriptHost:
                 self.save.base.Team[i] = -1
         return 0
 
+    def _fade_scene(self, dark: bool):
+        if self.headless or self.dry_run:
+            return 0
+        scene = self.sub_scene if self.sub_scene is not None else self.main_scene
+        if scene is None:
+            return 0
+        try:
+            eng = Engine.get_instance()
+            seq = range(0, 11) if dark else range(10, -1, -1)
+            for i in seq:
+                scene.draw()
+                eng.fill_color((0, 0, 0, max(0, min(255, i * 25))), 0, 0, -1, -1)
+                eng.present()
+        except Exception:
+            pass
+        return 0
+
     def _cifa_light(self):
         if self.sub_scene is not None:
             self.sub_scene.dark_scene = False
-        return 0
+        return self._fade_scene(False)
 
     def _cifa_dark(self):
         if self.sub_scene is not None:
             self.sub_scene.dark_scene = True
-        return 0
+        return self._fade_scene(True)
 
     def _cifa_dead(self):
         self._cifa_dead = True

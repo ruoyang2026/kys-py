@@ -152,7 +152,9 @@
 - [x] `StoryManager`：UTF-8/GB18030 编码 fallback；原版 `game/script/event-cifa/{event_id}.cifa/.c` 查找；Event1/2/3 上下文（子场景 ID/事件槽/坐标/物品）传入 Host；`run_cifa_file`
 - [x] `GameScriptHost` 增加 Cifa/Event 兼容 HostAPI 与大小写别名：Talk/newTalk/oldTalk、AddItem/AddItemWithoutHint、ModifyEvent、TryBattle/AskBattle/AskJoin/Join/AskRest/Rest、Light/DarkScene、角色属性/武学/队伍/背包/银两/事件层/场景/NPC 等；74 个脚本实际调用函数全部可解析执行
 - [x] 原版 994 个 `.cifa` 脚本 dry-run 全部通过；`tests/test_cifa_story_data.py` 覆盖全量脚本 dry-run 与事件脚本查找/执行
-- [ ] 后续阶段：完整 `ScriptCifa.cpp` 全部 135+ 函数逐一核对语义、`Event.cpp` 64 条旧指令、Talk 头像/样式与动画/转场/音乐的像素级实现、C++ probe 差分
+- [x] 阶段 2：`Talk/newTalk/oldTalk` 接入 `TalkBox`（`Talk.cpp` 40 半宽换行、每页 4 行、上下位置、头像左右/隐藏样式、语音 ID、分页确认）
+- [x] 阶段 2：`LightScene/DarkScene` 接入场景淡入淡出（11 步 alpha clamp(i*25)），headless 下跳过
+- [ ] 后续阶段：完整 `ScriptCifa.cpp` 全部 135+ 函数逐一核对语义（`getshop/setshop`、`runsql`、`draw*` 等仍为占位或简化）、`Event.cpp` 64 条旧指令、动画逐帧 `drawAndPresent` 与转场音效像素级实现、C++ probe 差分
 - [ ] 暂缓：Hades/Sekiro/RTS/Paper 战斗模式
 
 ## 第五轮验证

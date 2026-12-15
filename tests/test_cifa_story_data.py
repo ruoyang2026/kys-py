@@ -65,6 +65,21 @@ def test_all_original_cifa_scripts_dry_run():
         os.environ.pop("KYS_SCRIPT_HEADLESS", None)
 
 
+def test_talkbox_wrap_paging_and_cifa_talk_context():
+    from kys.game.script_host import GameScriptHost, TalkBox
+
+    lines = TalkBox.wrap_text("a" * 45 + "中" * 25)
+    assert [len(x) for x in lines] == [40, 22, 8]
+    box = TalkBox("x", head_id=1, style=0)
+    box.on_entrance()
+    box.advance()
+    assert box.exit_ and box.result_ == 0
+    host = GameScriptHost(None)
+    host.headless = True
+    assert host._cifa_talk("hello", 1, 0, 2) == 0
+    assert host.last_talk == "hello"
+
+
 @pytest.mark.skipif(not HAS_CIFA, reason="original Cifa story scripts not available")
 def test_story_manager_finds_and_runs_original_event_script(monkeypatch):
     from kys.core.config import GameUtil
