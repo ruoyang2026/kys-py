@@ -765,10 +765,13 @@ class GameScriptHost:
             return self._talk_lines
         self._talk_lines = []
         try:
+            from .story import REPO_TALK_FILE
             from ..core.config import GameUtil
 
-            path = os.path.join(GameUtil.PATH(), "resource", "talkutf8.txt")
-            if os.path.exists(path):
+            candidates = [REPO_TALK_FILE,
+                          os.path.join(GameUtil.PATH(), "resource", "talkutf8.txt")]
+            path = next((p for p in candidates if p and os.path.exists(p)), "")
+            if path:
                 data = open(path, "rb").read()
                 try:
                     text = data.decode("utf-8-sig")
@@ -1735,6 +1738,8 @@ class GameScriptHost:
             "checkfemaleinteam": self._cifa_check_female,
             "play2animation": self._cifa_play2_animation,
             "play3animation": self._cifa_play3_animation,
+            "play2amination": self._cifa_play2_animation,
+            "play3amination": self._cifa_play3_animation,
             "addspeed": lambda *a: self._cifa_add_stat(
                 self._iv(a, 0, 0), self._iv(a, 1, 0), "Speed", 100),
             "addmaxmp": lambda *a: self._cifa_add_stat(

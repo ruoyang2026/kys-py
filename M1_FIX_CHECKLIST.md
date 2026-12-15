@@ -165,6 +165,13 @@
 - `python tools/check_encoding.py`：通过
 - 原版 994 个 Cifa 脚本 dry-run：994/994 通过
 
+## 原版剧情脚本入库
+
+- [x] 将原版 994 个 `event-cifa/*.cifa`（10,614 行，约 616 KB）复制到 `data/script/event-cifa/`，随 Python 项目仓库一起提交
+- [x] 将 `talkutf8.txt` 复制到 `data/resource/talkutf8.txt`，供 oldTalk/语音索引使用
+- [x] `StoryManager.find_event_cifa()` 优先读取仓库内 `data/script/event-cifa`，找不到时回退游戏目录；`script_host._talk_lines_load()` 同样优先仓库内资源
+- [x] `tests/test_cifa_story_data.py` 改为优先对仓库内 994 个脚本做全量 dry-run
+
 ## 第三轮验证
 
 - `python -m pytest -q`：118 passed

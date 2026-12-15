@@ -563,6 +563,6 @@ mods/<mod>/         # 与 data 同构，按顺序覆盖
 3. **唯一宿主桥接层**：所有脚本对存档、角色、队伍、物品、场景、战斗、商店、UI、音频的访问统一放在 `kys/game/script_host.py`；脚本不得直接改 Save/scene 内部字段。
 4. **主干只保留窄钩子**：主干（mainmap/subscene/ui/save）只通过明确的事件钩子调用 `StoryManager`（进入、交互、到达、使用物品等）；主干代码不得 import Cifa 解释器内部。
 5. **新增脚本 API 的方式**：优先作为 `GameScriptHost` 方法实现，必要时再由场景/存档暴露稳定公共方法；禁止为剧情向核心算法里散落 `if script` 分支。
-6. **剧情数据独立**：`data/triggers.json`、`data/scripts/` 与原始 `game/script/event-cifa/*.cifa` 都是数据，不把剧情文本/事件写进主干代码；Cifa 脚本按 UTF-8（兼容 BOM/旧编码 fallback）加载。
+6. **剧情数据独立**：`data/triggers.json`、`data/scripts/`、随仓库提交的 `data/script/event-cifa/*.cifa`（994 个原版 Cifa 脚本）与 `data/resource/talkutf8.txt` 都是数据，不把剧情文本/事件写进主干代码；`StoryManager.find_event_cifa()` 优先读取仓库内 `data/script/event-cifa`，缺失时才回退游戏目录；Cifa 脚本按 UTF-8（兼容 BOM/旧编码 fallback）加载。
 7. **不暂缓的与暂缓的**：当前只支持回合制 + 半即时；Hades/Sekiro/RTS/Paper 与 Cifa 全量旧指令可后续专项补，但当前剧情实际使用的 Cifa 语法和 HostAPI 必须逐步覆盖并纳入差分测试。
 8. **验证方式**：每个阶段先做语法静态扫描 → mock host 脚本执行 → Python 无头流程 trace → 与 C++ probe/原版对比；新增脚本 API 必须有宿主调用/状态 diff 测试。

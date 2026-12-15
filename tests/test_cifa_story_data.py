@@ -10,7 +10,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 GAME = os.environ.get("KYS_GAME", r"E:\ai-ad\gamer\kys-cpp-4in1\game")
-CIFA_DIR = Path(GAME) / "script" / "event-cifa"
+REPO_CIFA_DIR = Path(ROOT) / "data" / "script" / "event-cifa"
+CIFA_DIR = REPO_CIFA_DIR if REPO_CIFA_DIR.exists() else Path(GAME) / "script" / "event-cifa"
 HAS_CIFA = CIFA_DIR.exists() and any(CIFA_DIR.glob("*.cifa"))
 
 

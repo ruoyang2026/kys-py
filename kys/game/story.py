@@ -8,6 +8,8 @@ from ..framework.script import ScriptVM
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.path.join(ROOT, "data")
+REPO_CIFA_DIR = os.path.join(DATA, "script", "event-cifa")
+REPO_TALK_FILE = os.path.join(DATA, "resource", "talkutf8.txt")
 
 
 class StoryManager:
@@ -114,16 +116,18 @@ class StoryManager:
         return True
 
     def find_event_cifa(self, event_id: int):
+        roots = [REPO_CIFA_DIR]
         try:
             from ..core.config import GameUtil
 
-            root = os.path.join(GameUtil.PATH(), "script", "event-cifa")
+            roots.append(os.path.join(GameUtil.PATH(), "script", "event-cifa"))
+        except Exception:
+            pass
+        for root in roots:
             for ext in (".cifa", ".c"):
                 path = os.path.join(root, f"{int(event_id)}{ext}")
                 if os.path.exists(path):
                     return path
-        except Exception:
-            pass
         return None
 
     def _fire(self, trigger: dict, sub_scene=None) -> bool:
