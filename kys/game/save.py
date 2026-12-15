@@ -48,7 +48,8 @@ ROLE_FIELDS = [
     "Fist", "Sword", "Knife", "Unusual", "HiddenWeapon",
     "Knowledge", "Morality", "AttackWithPoison", "AttackTwice", "Fame", "IQ",
     "PracticeItem", "ExpForItem",
-] + [f"MagicID{i}" for i in range(10)] + [f"MagicLevel{i}" for i in range(10)]
+] + [f"MagicID{i}" for i in range(10)] + [f"MagicLevel{i}" for i in range(10)] \
+  + [f"TakingItem{i}" for i in range(4)] + [f"TakingItemCount{i}" for i in range(4)]
 
 ITEM_FIELDS = ["ID", "Name", "Introduction"]
 MAGIC_FIELDS = ["ID", "Name"]

@@ -42,6 +42,11 @@ def main(argv=None) -> int:
     parser.add_argument("--battle-map", type=int, default=5)
     parser.add_argument("--battle-speed", type=float, default=1.0)
     parser.add_argument("--battle-seed", type=int, default=-1)
+    parser.add_argument("--battle-auto", action="store_true")
+    parser.add_argument("--battle-debug", action="store_true")
+    parser.add_argument("--battle-scenario", default="")
+    parser.add_argument("--expedition33", action="store_true")
+    parser.add_argument("--easy-block", action="store_true")
     parser.add_argument("--shot", default="")
     parser.add_argument("--frames", type=int, default=0)
     parser.add_argument("--size", default="")
@@ -98,7 +103,18 @@ def main(argv=None) -> int:
     if args.classic:
         from kys.game.classic import ClassicBattle
 
-        scene = ClassicBattle(args.battle_map)
+        mode = args.battle_mode if args.battle_mode >= 0 else game.get_int("game", "battle_mode", 0)
+        scene = ClassicBattle(
+            args.battle_map,
+            seed=args.battle_seed,
+            speed=args.battle_speed,
+            auto=args.battle_auto,
+            debug=args.battle_debug,
+            scenario=args.battle_scenario or None,
+            semi_real=(mode == 1),
+            expedition33=(args.expedition33 or game.get_int("game", "expedition33", 0) != 0),
+            easy_block=(args.easy_block or game.get_int("game", "easy_block", 0) != 0),
+        )
     elif args.battle:
         from kys.game.battle import BattleScene
 

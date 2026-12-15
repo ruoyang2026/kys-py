@@ -57,7 +57,7 @@
 | 繁简转换 | `cc/TSCharacters.txt` 编码未核验，当前测试字符为恒等映射 | M1.3 |
 | 存档 | 读写全部 7 表 + `s1/d1` blobs 已通；C++ 双向读档未自动化验证 | M1.4 |
 | 剧情 | Cifa 解释器尚未移植 | M1.5 |
-| 战斗 | 完全未开始 | M1.6 |
+| 战斗 | 经典回合制 B0–B5 已完成：统一规则/命令/AI/时间线/结算/快速验收 + 正式 Event battle + 选人菜单 + 半即时 ATB + 33 号叠加；仅其他模式（Hades/Sekiro/RTS/Paper）暂缓 | M1.6/M1.7 |
 | 自动化测试 | 目前只有截图对照，无 pytest | M1.1 起持续补 |
 | 移植覆盖率 | `tools/port_status.py` 当前 23.6%（8726/37037 行） | 持续跟踪 |
 | 主地图预览 | `--map` 可走真实地图，62 FPS；内景 `--submap` 59 FPS；经过事件、内景高度排序未接 | M1.2 |
@@ -190,11 +190,25 @@ kys/game/battle/
 | B1 | 规则层：地形碰撞、移动范围（`calSelectLayer`）、A*、武功范围/伤害/状态、AI、胜负 | 2–3d | headless 固定 seed 单测 + 伤害/移动对照 |
 | B2 | 战斗 UI：攻击/武功/物品/等待菜单、光标与目标选择、可手动操作 | 2–3d | demo 可手动打完一场 |
 | B3 | 正式接入：Event `battle` 指令、选人、经验/掉落、写档 | 2–3d | 剧情触发战斗并结算回地图 |
-| B4 | 半即时 ATB 进入正式战斗（`battle_mode=1`） | 1–2d | 同一战斗经典/半即时可切 |
+| B4 | 半即时 ATB 进入正式/快速战斗（`battle_mode=1`：`Progress += Speed/4`、`>1000` 行动、行动后 `-1000` 并重置行动标记、底部 ATB 条） | 1–2d | 同一战斗经典/半即时可切 |
 | B5 | 33 号叠加（格挡窗口、盾、反击、追加、`AttackTwice`） | 2–3d | 弹反/盾/反击在 demo 与正式均可验收 |
 | B6 | 可选：RTS（第二阶段）、Hades/Sekiro（实验/支线）、Paper（绘制层） | 另排 | — |
 
 **验收规约**：同一 `--battle-seed` 下 demo 与正式入口必须产生相同 `ActionPlan` 与结算；golden 截图 4 张（动作帧、特效帧、命中飘字、死亡淡出）；pytest 覆盖规则层；`--battle-debug` 显示当前 action/style/frame/effect_frame/pending events。
+
+**当前进度（2026-12-15，B0–B5 已完成）**
+
+- B0/B3.4：`kys/game/battle/timeline.py` + `classic.py` 接入动作帧、特效 `eft`、音效、命中帧飘字、HP/MP 渐变、死亡淡出；动作/特效/音效编号全部来自 `MagicDef/ItemDef`。
+- B1/B3.1/B3.2：`model.py/content.py/rng.py/state.py/grid.py/rules.py` 严格移植 C++ 规则与数据；`SaveContentRepository` 读真实存档/`war.sta`/`warfld`，`DictContentRepository` 支持 MOD/测试替换。
+- B2/B3.3：`commands.py/ai.py/engine.py` 实现全部菜单行动、范围/效果层、`autoSelect` 评分 AI 与 `BattleSession` 回合状态机；`classic.py` 可手动/自动打完。
+- B3 接入：`setup.py` 的 `formal_battle_setup` 按 `BattleInfo` 组队/布阵；`settlement.py` 移植 `calExpGot`（经验分配、升级、修炼秘笈、制药）；`ScriptVM` 的 `battle` 指令接入 `GameScriptHost.battle`（支持 `get_exp/fail_exp`、`win_label/lose_label`），战斗后可写回存档。
+- B4 快速验收与半即时 ATB：`random_battle_setup` 固定种子随机编队（不重复角色、保证武学、自带药品/暗器、避开障碍）；`--classic` 支持 `--battle-seed/--battle-speed/--battle-auto/--battle-debug/--battle-scenario`；键位 `T` 自动/手动、`R` 下一随机种子重开、`1/2/3` 速度、`Esc` 退出；HUD 显示种子/回合/编队/模式/速度，`--battle-debug` 显示 timeline 调试信息。`BattleSession(semi_real=True)` 严格按 C++ `updateFrame` 实现半即时 ATB：初始按 `(Progress,ID,X,Y)` 排序、无人在 `Progress > 1000` 时全体 `Progress += Speed/4`、行动后 `Progress -= 1000` 并 `resetRolesAct`，与经典模式共用 Grid/规则/命令/AI/时间线/结算；正式脚本按 `game.battle_mode=1` 进入半即时，`--classic --battle-mode 1` 可快速验收；`classic.py` 增加 C++ 风格底部 ATB 条（`title/202` + `head` 按 `Progress/2` 定位）。
+- B3 选人菜单：`team_menu.py` 移植 `TeamMenu` mode1 多选（方向键、Enter/空格切换、A 全选、O 确定）；`GameScriptHost.battle` 在 `AutoTeamMate[0] < 0` 时先选人，再把所选角色 ID 传给 `formal_battle_setup(ally_ids=...)`；`AutoTeamMate` 战斗跳过菜单。
+- B5 33 号叠加：`BattleUnit.Sheild`（敌方初始 `Level/10+1`）；`CommandService(expedition33, easy_block)` 与 `Command.timing_success/timing_decided`；`ActionOutcome.blocked/timing_success/counter_magics`。武学与暗器接入 C++ 格挡窗口（`frame_count ± timing_window`，`AttackTwice` 加宽到 12）、E 键时机提示（`title/204/300`，准备/按E键/成功）、格挡成功清伤 + 目标加盾 + 攻击者扣盾/随机武功反击（`calMagicHurt`）、我方时机成功破盾增伤、目标护盾吸收单次伤害、33 模式下 `AttackTwice` 不连击、`ProgressChange` 联动；侧栏显示 `title/201` 护盾图标；配置 `game.expedition33/easy_block`，快速入口支持 `--expedition33/--easy-block`。
+- 表现层对标 C++：角色朝向初始化与行动朝向（`setFaceTowardsNearest`/`calTowards`、`calRolePic` 帧布局）、帧缺失时 `AttackTwice/33` 与非 33 的不同 fallback、屏幕震动（`Attack/20` 随机偏移）、命中/受击/死亡淡出、单位头顶 HP 条与 `title/201` 护盾、`title/203` 格挡闪光、`title/204`/`title/300` 时机圆环与按键提示、`blockAnimation`（16 帧闪光 + 8 帧后撤 + 8 帧前冲 + 反击 `eft` 叠加 + `atk10`）与 `attackTimingSuccessAnimation`（6 帧后撤 + 6 帧前冲 + 效果层 `eft` 叠加）、`title/202` 半即时 ATB 条、战斗音乐播放/退出恢复。全部使用 `kys-cpp-4in1/game/resource` 与 `sound` 原版素材。
+- 测试：`tests/test_battle_{data,rules,commands,timeline,setup,settlement,semi,expedition33}.py` 与 `tests/test_team_menu.py` 覆盖数据、公式、命令、时间线、随机编队、正式战斗、战果结算、脚本分支、半即时 ATB、选人菜单与 33 号规则。
+
+**需求方确认暂缓（本次不实现）**：B6 其他模式（Hades / Sekiro / RTS / Paper）。
 
 ---
 
@@ -334,7 +348,7 @@ ew_quest → validate → smoke → golden(shotdiff) → 人工 diff 四道闸�
 
 ### M1.6 经典回合战斗（18–25 人日）
 
-进度：`--battle` 随机快速战斗已可用，支持经典（`battle_mode=0`）与半即时（`1`）实时切换（`M`），含随机角色、自动攻击/武功、血条、飘字、日志、ATB 进度条、速度 1x/2x/4x；`out/battle_classic.png`、`out/battle_semi2.png`。待做：正式战斗地图/选人/菜单/武功范围/道具/结算、33 号弹反叠加。
+进度：经典回合制已按统一引擎完成：`kys/game/battle/`（模型/内容仓库/纯规则/命令/AI/时间线/正式布阵/战果结算）+ `classic.py` 手动/自动可打完，支持真实西游/战场数据、全部行动、范围预览、特效/飘字/死亡淡出、随机验收入口与固定种子复现。正式 Event `battle` 指令已接入脚本 Host（含 `get_exp/fail_exp` 与胜负分支），战后经验分配、升级、修炼秘笈、制药与存档回写已完成；`--classic` 支持 `--battle-seed/--battle-speed/--battle-auto/--battle-debug/--battle-scenario`；半即时 ATB（`battle_mode=1`）已按 C++ `updateFrame` 接入正式与快速战斗（共用同一套模型/规则/命令/AI/时间线，仅行动调度与 ATB 条不同）；正式战斗选人多选菜单与 33 号叠加（护盾、格挡时机、反击/破盾增伤、暗器联动）已完成。待做：B6 其他战斗模式（Hades / Sekiro / RTS / Paper，暂缓）。
 
 | 任务 | 交付 |
 |---|---|
@@ -486,6 +500,11 @@ ew_quest → validate → smoke → golden(shotdiff) → 人工 diff 四道闸�
 - [x] pytest 骨架 + 第一批单测（6 项）
 - [x] MIDI 走 SDL_mixer 原生后端，并补 voice 通道
 - [ ] `theme.json` 增加 `groups` 示例与 `tools/scale_index.py`
+- [x] 经典战斗 B0–B4：统一规则/命令/AI/时间线、正式 Event 战斗、经验/升级/修炼/制药结算、随机验收入口与固定种子
+- [x] 半即时 ATB（`battle_mode=1`）接入统一战斗引擎、正式 Event 与 `--classic --battle-mode 1` 验收入口
+- [x] 正式战斗选人菜单（`TeamSelectMenu`，`AutoTeamMate` 战斗跳过）
+- [x] 33 号叠加：护盾/格挡时机/反击/破盾增伤/暗器联动与 E 键时机提示
+- [ ] （暂缓）B6 其他战斗模式（Hades / Sekiro / RTS / Paper）
 
 ---
 

@@ -93,6 +93,8 @@ class GameScriptHost:
         self.main_scene = main_scene
         self.sub_scene = sub_scene
         self.flags = flags if flags is not None else {}
+        self.content_repo = None
+        self.last_settlement = None
 
     def set_flag(self, name, value=1):
         self.flags[str(name)] = value
@@ -164,8 +166,82 @@ class GameScriptHost:
                 self.save.write(0, base=self.save.base)
                 return
 
-    def battle(self, battle_id: int = 0):
-        self.say("", "战斗系统尚未接入（M1.6）。")
+    def battle(self, battle_id: int = 0, get_exp: int = 0) -> bool:
+        if self.save is None:
+            self.say("", "战斗需要可用的存档数据。")
+            return False
+        battle_mode = 0
+        expedition33 = False
+        easy_block = False
+        try:
+            from ..core.config import GameUtil
+
+            game = GameUtil.get_instance()
+            if game.get_int("game", "battle_debug_win", 0) != 0:
+                return True
+            battle_mode = game.get_int("game", "battle_mode", 0)
+            expedition33 = game.get_int("game", "expedition33", 0) != 0
+            easy_block = game.get_int("game", "easy_block", 0) != 0
+        except Exception:
+            pass
+        from .battle import SaveContentRepository, formal_battle_setup
+
+        if self.content_repo is None:
+            self.content_repo = SaveContentRepository(self.save)
+        content = self.content_repo
+        try:
+            info = content.battle_info(int(battle_id))
+            if info is None:
+                raise ValueError(f"unknown battle id {battle_id}")
+            selected_ids = None
+            if int(info.AutoTeamMate[0]) < 0:
+                from .team_menu import TeamSelectMenu
+
+                menu = TeamSelectMenu(self.save)
+                if not menu.roles:
+                    raise ValueError("队伍中没有可出战角色")
+                code = menu.run()
+                if code != 0 or not menu.result_ids:
+                    return False
+                selected_ids = menu.result_ids
+            setup = formal_battle_setup(content, info, save=self.save,
+                                        inventory=content.inventory(),
+                                        ally_ids=selected_ids)
+        except Exception as exc:
+            self.say("", f"无法进入战斗 {battle_id}：{exc}")
+            return False
+        from .classic import ClassicBattle
+
+        scene = ClassicBattle(
+            map_id=int(info.BattleFieldID),
+            seed=int(info.ID),
+            speed=1.0,
+            auto=False,
+            debug=False,
+            scenario=None,
+            save=self.save,
+            content=content,
+            setup=setup,
+            battle_info=info,
+            formal=True,
+            fail_exp=bool(get_exp),
+            auto_exit_frames=30,
+            semi_real=(battle_mode == 1),
+            expedition33=expedition33,
+            easy_block=easy_block,
+        )
+        result = scene.run()
+        self.last_settlement = scene.settlement
+        refresh = getattr(content, "refresh", None)
+        if callable(refresh):
+            refresh()
+        try:
+            story = getattr(self.save, "story", None) or None
+            self.save.write(self.save.slot, base=self.save.base, bag=self.save.bag,
+                            roles=self.save.role_list, story=story)
+        except Exception:
+            pass
+        return result == 0
 
     def open_shop(self, shop_id: int = 0):
         self.say("", "请从系统菜单打开商店。")

@@ -15,6 +15,7 @@ class Audio:
         self.volume = 0.5
         self.volume_wav = 0.5
         self.current_music = ""
+        self.current_music_id = -1
         self.cache: dict[str, pygame.mixer.Sound] = {}
 
     @classmethod
@@ -58,14 +59,19 @@ class Audio:
         if not path:
             return
         if path == self.current_music:
+            self.current_music_id = track_id
             return
         try:
             pygame.mixer.music.load(path)
             pygame.mixer.music.set_volume(self.volume)
             pygame.mixer.music.play(-1)
             self.current_music = path
+            self.current_music_id = track_id
         except Exception:
             pass
+
+    def get_current_music(self) -> int:
+        return self.current_music_id
 
     def play_voice(self, name: str):
         path = ""

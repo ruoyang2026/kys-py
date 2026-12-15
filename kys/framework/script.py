@@ -78,8 +78,20 @@ class ScriptVM:
                 self.host.wait(int(node.get("ms", 100)))
                 pc += 1
             elif op == "battle":
-                self.host.battle(int(node.get("id", 0)))
-                pc += 1
+                battle_id = int(node.get("id", 0))
+                if "get_exp" in node or "fail_exp" in node:
+                    result = self.host.battle(
+                        battle_id, int(node.get("get_exp", node.get("fail_exp", 0))))
+                else:
+                    result = self.host.battle(battle_id)
+                win_label = node.get("win_label") or node.get("on_win")
+                lose_label = node.get("lose_label") or node.get("on_lose")
+                if win_label and result:
+                    pc = self.labels.get(win_label, pc + 1)
+                elif lose_label and result is not None and not result:
+                    pc = self.labels.get(lose_label, pc + 1)
+                else:
+                    pc += 1
             elif op == "open_shop":
                 self.host.open_shop(int(node.get("shop", 0)))
                 pc += 1
