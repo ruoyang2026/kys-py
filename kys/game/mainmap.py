@@ -34,6 +34,26 @@ KEY_TO_DIR = {
 }
 
 
+def walk_direction_from_pressed(pressed):
+    """C++ Scene::heldWalkKey bindings: fixed WASD letters + arrow keys."""
+    for key, value in (
+        (pygame.K_a, (-1, 0, TOWARDS_LEFT_UP)),
+        (pygame.K_s, (0, 1, TOWARDS_LEFT_DOWN)),
+        (pygame.K_d, (1, 0, TOWARDS_RIGHT_DOWN)),
+        (pygame.K_w, (0, -1, TOWARDS_RIGHT_UP)),
+        (pygame.K_LEFT, (-1, 0, TOWARDS_LEFT_UP)),
+        (pygame.K_DOWN, (0, 1, TOWARDS_LEFT_DOWN)),
+        (pygame.K_RIGHT, (1, 0, TOWARDS_RIGHT_DOWN)),
+        (pygame.K_UP, (0, -1, TOWARDS_RIGHT_UP)),
+    ):
+        try:
+            if pressed[key]:
+                return value
+        except (IndexError, KeyError):
+            continue
+    return None
+
+
 def is_wall_tile(v: int) -> bool:
     return (701 <= v <= 1139) or (1410 <= v <= 1436) or (1505 <= v <= 1621) \
         or (1816 <= v <= 1849) or (2116 <= v <= 2144) or (2184 <= v <= 2285)
@@ -251,19 +271,7 @@ class MainMapScene(Scene):
                 -int(round((dx + dy) * self.tile_h * p)))
 
     def _held_dir(self):
-        from .keyconfig import is_down, load_keys
-
-        pressed = pygame.key.get_pressed()
-        keys = load_keys()
-        for code, value in (
-            (keys.Left, (-1, 0, TOWARDS_LEFT_UP)),
-            (keys.Right, (1, 0, TOWARDS_RIGHT_DOWN)),
-            (keys.Up, (0, -1, TOWARDS_RIGHT_UP)),
-            (keys.Down, (0, 1, TOWARDS_LEFT_DOWN)),
-        ):
-            if is_down(pressed, code):
-                return value
-        return None
+        return walk_direction_from_pressed(pygame.key.get_pressed())
 
     def find_path(self, tx: int, ty: int) -> list[tuple[int, int]]:
         if not self.can_walk(tx, ty):

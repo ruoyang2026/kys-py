@@ -352,6 +352,41 @@ def test_keyconfig_and_daynight_cpp_semantics():
     assert night["ambient"][0] < 150 and night["star_alpha"] > 0.5
 
 
+def test_map_walk_bindings_include_wasd_and_arrows(monkeypatch):
+    import pygame
+    from kys.game.mainmap import walk_direction_from_pressed
+    from kys.game import subscene as subscene_mod
+    from kys.core.engine import Engine
+    from kys.game.save import Save
+
+    class Pressed:
+        def __init__(self, key):
+            self.key = key
+
+        def __getitem__(self, item):
+            return item == self.key
+
+    assert walk_direction_from_pressed(Pressed(pygame.K_LEFT)) == (-1, 0, 2)
+    assert walk_direction_from_pressed(Pressed(pygame.K_a)) == (-1, 0, 2)
+    assert walk_direction_from_pressed(Pressed(pygame.K_DOWN)) == (0, 1, 3)
+    assert walk_direction_from_pressed(Pressed(pygame.K_s)) == (0, 1, 3)
+    assert walk_direction_from_pressed(Pressed(pygame.K_RIGHT)) == (1, 0, 1)
+    assert walk_direction_from_pressed(Pressed(pygame.K_d)) == (1, 0, 1)
+    assert walk_direction_from_pressed(Pressed(pygame.K_UP)) == (0, -1, 0)
+    assert walk_direction_from_pressed(Pressed(pygame.K_w)) == (0, -1, 0)
+
+    save = Save(os.path.join(ROOT, "assets", "game"))
+    assert save.load(0)
+    scene = subscene_mod.SubScene(save, 70)
+    scene.man_x, scene.man_y = 19, 20
+    monkeypatch.setattr(pygame.key, "get_pressed", lambda: Pressed(pygame.K_UP))
+    monkeypatch.setattr(Engine, "get_ticks", staticmethod(lambda: 100.0))
+    scene.last_pressed_ticks = 0.0
+    scene.update_frame()
+    assert scene.walking and scene.walk_to == (19, 19)
+    assert scene.find_path(20, 20) == [(20, 20)]
+
+
 def test_title_new_game_loads_slot0_and_enters_begin_subscene(monkeypatch):
     from kys.core.config import GameUtil
     from kys.game import title

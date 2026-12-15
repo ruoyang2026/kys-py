@@ -10,7 +10,8 @@ from ..core.font import Font
 from ..core.textures import TextureManager
 from ..framework.scene import Scene
 from .mainmap import KEY_TO_DIR, TILE_H_0, TILE_W_0, TOWARDS_LEFT_DOWN, \
-    TOWARDS_LEFT_UP, TOWARDS_RIGHT_DOWN, TOWARDS_RIGHT_UP
+    TOWARDS_LEFT_UP, TOWARDS_RIGHT_DOWN, TOWARDS_RIGHT_UP, \
+    walk_direction_from_pressed
 from .npc import NpcInteraction, NpcRenderer, NpcStore
 
 SUBMAP_COORD = 64
@@ -63,6 +64,8 @@ class SubScene(Scene):
         self.force_man_pic = -1
         self.dark_scene = False
         self.force_begin_event = -1
+        self.path: list[tuple[int, int]] = []
+        self.pending_face_cell = None
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -270,23 +273,140 @@ class SubScene(Scene):
             self.npcs.update_animations()
         if self.walking:
             return
-        from .keyconfig import is_down, load_keys
-
-        pressed = pygame.key.get_pressed()
-        cfg = load_keys()
-        for code, (dx, dy, towards) in (
-            (cfg.Left, (-1, 0, TOWARDS_LEFT_UP)),
-            (cfg.Right, (1, 0, TOWARDS_RIGHT_DOWN)),
-            (cfg.Up, (0, -1, TOWARDS_RIGHT_UP)),
-            (cfg.Down, (0, 1, TOWARDS_LEFT_DOWN)),
-        ):
-            if is_down(pressed, code):
-                if now - self.last_pressed_ticks > self.key_walk_delay:
-                    self.last_pressed_ticks = now
-                    self._start_walk(dx, dy, towards)
-                break
+        direction = walk_direction_from_pressed(pygame.key.get_pressed())
+        if direction is not None:
+            self.path = []
+            self.pending_face_cell = None
+            if now - self.last_pressed_ticks > self.key_walk_delay:
+                self.last_pressed_ticks = now
+                self._start_walk(*direction)
+        elif self.path:
+            nx, ny = self.path[0]
+            dx, dy = nx - self.man_x, ny - self.man_y
+            if abs(dx) + abs(dy) != 1:
+                self.path = []
+                self.step = 0
+            else:
+                if dx == 1:
+                    tw = TOWARDS_RIGHT_DOWN
+                elif dx == -1:
+                    tw = TOWARDS_LEFT_UP
+                elif dy == 1:
+                    tw = TOWARDS_LEFT_DOWN
+                else:
+                    tw = TOWARDS_RIGHT_UP
+                if self._start_walk(dx, dy, tw):
+                    self.path.pop(0)
+                    if not self.path:
+                        self._finish_mouse_target()
+                else:
+                    self.path = []
+                    self.pending_face_cell = None
         else:
             self.step = 0
+
+    def find_path(self, tx: int, ty: int) -> list[tuple[int, int]]:
+        import heapq
+
+        if not self.can_walk(tx, ty):
+            return []
+        start = (self.man_x, self.man_y)
+        goal = (tx, ty)
+        if start == goal:
+            return []
+        open_heap = [(abs(tx - start[0]) + abs(ty - start[1]), 0, start)]
+        best = {start: 0}
+        came = {}
+        closed = set()
+        steps = 0
+        while open_heap:
+            _, g, cur = heapq.heappop(open_heap)
+            if cur in closed:
+                continue
+            if cur == goal:
+                path = []
+                node = cur
+                while node != start:
+                    path.append(node)
+                    node = came[node]
+                path.reverse()
+                return path
+            closed.add(cur)
+            steps += 1
+            if steps > 20000:
+                break
+            cx, cy = cur
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nxt = (cx + dx, cy + dy)
+                if nxt in closed or not self.can_walk(*nxt):
+                    continue
+                ng = g + 1
+                if ng < best.get(nxt, 1 << 30):
+                    best[nxt] = ng
+                    came[nxt] = cur
+                    heapq.heappush(open_heap,
+                                   (ng + abs(tx - nxt[0]) + abs(ty - nxt[1]), ng, nxt))
+        return []
+
+    def _face_towards_cell(self, tx: int, ty: int) -> int:
+        dx, dy = tx - self.man_x, ty - self.man_y
+        if dx == 1:
+            return TOWARDS_RIGHT_DOWN
+        if dx == -1:
+            return TOWARDS_LEFT_UP
+        if dy == 1:
+            return TOWARDS_LEFT_DOWN
+        return TOWARDS_RIGHT_UP
+
+    def _finish_mouse_target(self):
+        target = self.pending_face_cell
+        if target is None:
+            return
+        self.pending_face_cell = None
+        tx, ty = target
+        if abs(tx - self.man_x) + abs(ty - self.man_y) == 1:
+            self.towards = self._face_towards_cell(tx, ty)
+            self.npc_interaction.check_enter(self.man_x, self.man_y, self.towards)
+
+    def _mouse_click(self, e):
+        eng = Engine.get_instance()
+        inside, ux, uy = eng.window_to_ui_space(e.x, e.y, False)
+        if not inside:
+            return
+        wx = ux * self.world_w / eng.ui_w
+        wy = uy * self.world_h / eng.ui_h
+        cx, cy = self.world_w // 2, self.world_h // 2
+        off_x, off_y = self._walk_offset()
+        ax = (wx - cx - off_x) / self.tile_w
+        ay = (wy - cy - off_y) / self.tile_h
+        a = (ax + ay) / 2
+        b = (ay - ax) / 2
+        tx = int(round(self.man_x + a))
+        ty = int(round(self.man_y + b))
+        self.path = []
+        self.pending_face_cell = None
+        if self.is_out_line(tx, ty):
+            return
+        event = self._event_at(tx, ty)
+        has_event = event is not None or self.npcs.npc_at_cell(tx, ty) is not None
+        target = (tx, ty)
+        if not self.can_walk(tx, ty) or has_event:
+            candidates = []
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                nx, ny = tx + dx, ty + dy
+                if self.can_walk(nx, ny):
+                    candidates.append((abs(nx - self.man_x) + abs(ny - self.man_y), nx, ny))
+            if not candidates:
+                return
+            _, nx, ny = min(candidates)
+            target = (nx, ny)
+            self.pending_face_cell = (tx, ty)
+        self.path = self.find_path(target[0], target[1])
+        if not self.path and not self.can_walk(tx, ty) and \
+                abs(tx - self.man_x) + abs(ty - self.man_y) == 1:
+            self._finish_mouse_target()
+        elif not self.path:
+            self._finish_mouse_target()
 
     def _dispatch_npc_event(self, kind: str, event_id: int, npc,
                             item_id: int = -1) -> bool:
@@ -577,3 +697,5 @@ class SubScene(Scene):
                 and not self.walking):
             if self.npc_interaction.check_enter(self.man_x, self.man_y, self.towards):
                 self.step = 0
+        if e.type == events.EVENT_MOUSE_BUTTON_UP and e.button == events.BUTTON_LEFT:
+            self._mouse_click(e)

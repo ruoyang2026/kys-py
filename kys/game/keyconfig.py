@@ -64,21 +64,18 @@ def save_keys(keys: Keys, game=None) -> None:
     game.config.save()
 
 
-SDL_TO_PYGAME = {
-    1073741904: 273,
-    1073741900: 274,
-    1073741903: 275,
-    1073741901: 276,
-}
-PYGAME_TO_SDL = {v: k for k, v in SDL_TO_PYGAME.items()}
+# pygame-ce uses SDL keycodes directly (K_LEFT == 1073741904, etc.).
+# Keep identity conversion; legacy pygame 1.x constants are not targeted.
+SDL_TO_PYGAME = {}
+PYGAME_TO_SDL = {}
 
 
 def to_pygame_code(code: int) -> int:
-    return SDL_TO_PYGAME.get(int(code), int(code))
+    return int(code)
 
 
 def from_pygame_code(code: int) -> int:
-    return PYGAME_TO_SDL.get(int(code), int(code))
+    return int(code)
 
 
 def is_down(pressed, code: int) -> bool:
@@ -91,6 +88,8 @@ def to_event_key(code: int) -> int:
 
     code = to_pygame_code(int(code))
     special = {
+        1073741904: events.K_LEFT, 1073741900: events.K_UP,
+        1073741903: events.K_RIGHT, 1073741901: events.K_DOWN,
         273: events.K_LEFT, 274: events.K_UP, 275: events.K_RIGHT,
         276: events.K_DOWN, 13: events.K_RETURN, 32: events.K_SPACE,
         27: events.K_ESCAPE,
