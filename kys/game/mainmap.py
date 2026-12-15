@@ -102,6 +102,7 @@ class MainMapScene(Scene):
         self.pending_submap_id = -1
         self.pending_submap_x = 0
         self.pending_submap_y = 0
+        self.pending_begin_event = -1
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -121,7 +122,7 @@ class MainMapScene(Scene):
         mode = game.get_int("game", "smooth_walking", 2)
         self.walk_duration = [0.0, 33.0, 66.0, 150.0][mode if 0 <= mode < 4 else 2]
         self.last_ticks = Engine.get_ticks()
-        if self.slot >= 0:
+        if self.slot >= 0 and self.save is None:
             self.load_save(self.slot)
         from .daynight import CloudGroup
 
@@ -194,6 +195,8 @@ class MainMapScene(Scene):
         if map_x >= 0 and map_y >= 0:
             sub.man_x, sub.man_y = map_x, map_y
         sub.towards = self.towards
+        sub.force_begin_event = int(getattr(self, "pending_begin_event", -1))
+        self.pending_begin_event = -1
         result = sub.run()
         self.towards = sub.towards
         if result == SubScene.RESULT_LOADED_MAIN:

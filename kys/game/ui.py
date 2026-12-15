@@ -100,6 +100,8 @@ class StatusPanel(UIPanel):
         self.submenu_data = []
         self.message = ""
         self.show_random_properties = False
+        self.show_actions = True
+        self.forced_role_id = None
         self.selected_role_id = None
 
     def _member_ids(self):
@@ -114,6 +116,9 @@ class StatusPanel(UIPanel):
         self.index = members.index(int(role_id))
 
     def _role_id(self):
+        forced = getattr(self, "forced_role_id", None)
+        if forced is not None:
+            return int(forced)
         members = self._member_ids()
         if not members:
             return None
@@ -442,8 +447,8 @@ class StatusPanel(UIPanel):
             font.draw(eitem.Name if eitem is not None else "__________", 22,
                       x + 420, y + 620, ability)
 
-        actions = self._actions(role)
-        active = self._action_index(role)
+        actions = self._actions(role) if self.show_actions else []
+        active = self._action_index(role) if self.show_actions else -1
         labels = {"medicine": "醫療", "detox": "解毒", "leave": "離隊",
                   "magic0": "武學1", "magic1": "武學2", "magic2": "武學3",
                   "magic3": "武學4", "equip_item": "裝備物品",
@@ -456,9 +461,10 @@ class StatusPanel(UIPanel):
             font.draw(label, 20, bx0 + i * 52, y + 8, gold if i == active else ability)
         if self.message:
             font.draw(self.message, 20, x + 20, y + 670, (255, 200, 120, 255))
-        font.draw(f"{self.index + 1}/{len(self._member_ids())}  左右切換角色  "
-                  f"↑↓ 選擇操作  Enter 確認", 18, x + 20, y + self.h - 28,
-                  (180, 220, 255, 255))
+        if self.show_actions:
+            font.draw(f"{self.index + 1}/{len(self._member_ids())}  左右切換角色  "
+                      f"↑↓ 選擇操作  Enter 確認", 18, x + 20, y + self.h - 28,
+                      (180, 220, 255, 255))
         if self.submenu:
             eng.fill_color((0, 0, 0, 180), x + 260, y + 200, 420, 340)
             font.draw(self.submenu_title, 24, x + 280, y + 220, gold)

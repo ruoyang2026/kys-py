@@ -352,6 +352,52 @@ def test_keyconfig_and_daynight_cpp_semantics():
     assert night["ambient"][0] < 150 and night["star_alpha"] > 0.5
 
 
+def test_title_new_game_loads_slot0_and_enters_begin_subscene(monkeypatch):
+    from kys.core.config import GameUtil
+    from kys.game import title
+    from kys.game import mainmap as mainmap_mod
+
+    GameUtil.init(os.path.join(ROOT, "assets", "game"))
+
+    class FakeBox:
+        def __init__(self, title_text="", max_len=12, initial=""):
+            self.text = "Hero"
+            self.result = 0
+
+        def run(self):
+            return 0
+
+    class FakeRandom:
+        def __init__(self, save):
+            self.save = save
+
+        def run(self):
+            return 0
+
+    captured = {}
+
+    class FakeMainMap:
+        def __init__(self):
+            self.save = None
+
+        def run(self):
+            captured["pending"] = self.pending_submap_id
+            captured["x"] = self.pending_submap_x
+            captured["y"] = self.pending_submap_y
+            captured["towards"] = self.towards
+            captured["name"] = self.save.role_state(0).Name
+
+    monkeypatch.setattr(title, "InputBox", FakeBox)
+    monkeypatch.setattr(title, "RandomRoleScreen", FakeRandom)
+    monkeypatch.setattr(mainmap_mod, "MainMapScene", FakeMainMap)
+    scene = object.__new__(title.TitleScene)
+    scene._start_new_game()
+    assert captured["pending"] == 70
+    assert captured["x"] == 19 and captured["y"] == 20
+    assert captured["towards"] == 1
+    assert captured["name"] == "Hero"
+
+
 def test_ui_overlay_head_selection_and_item_try_role():
     from kys.game.ui import UIOverlay
 

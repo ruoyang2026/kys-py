@@ -11,6 +11,7 @@ from ..core.textures import TextureManager
 from ..framework.node import RunNode
 from ..core import events
 import os
+import random
 
 
 class SlotSelect(RunNode):
@@ -55,6 +56,86 @@ class SlotSelect(RunNode):
         elif e.key in (events.K_RETURN, events.K_SPACE):
             if self._exists(self.index):
                 self.exit_with_result(self.index)
+        elif e.key == events.K_ESCAPE:
+            self.exit_with_result(-1)
+
+
+class RandomRoleScreen(RunNode):
+    """Ported from src/RandomRole.cpp."""
+
+    ACTIONS = ["隨機", "確定", "取消"]
+
+    def __init__(self, save):
+        super().__init__()
+        self.save = save
+        self.index = 0
+        self.full_window_ = 1
+        self.dark_ = 1
+        from .ui import StatusPanel
+
+        self.status = StatusPanel(save)
+        self.status.show_actions = False
+        self.status.show_random_properties = True
+        self.status.forced_role_id = 0
+
+    def on_entrance(self):
+        self.randomize_role()
+
+    def randomize_role(self):
+        role = self.save.role_state(0)
+        if role is None:
+            return
+        role.MaxHP = 25 + random.randrange(26)
+        role.HP = role.MaxHP
+        role.MaxMP = 25 + random.randrange(26)
+        role.MP = role.MaxMP
+        role.MPType = random.randrange(2)
+        role.IncLife = 1 + random.randrange(10)
+        role.Attack = 25 + random.randrange(6)
+        role.Speed = 25 + random.randrange(6)
+        role.Defence = 25 + random.randrange(6)
+        role.Medicine = 25 + random.randrange(6)
+        role.UsePoison = 25 + random.randrange(6)
+        role.Detoxification = 25 + random.randrange(6)
+        role.Fist = 25 + random.randrange(6)
+        role.Sword = 25 + random.randrange(6)
+        role.Knife = 25 + random.randrange(6)
+        role.Unusual = 25 + random.randrange(6)
+        role.HiddenWeapon = 25 + random.randrange(6)
+        role.IQ = 1 + random.randrange(100)
+        magic0 = int(role.MagicID[0]) if role.MagicID else -1
+        role.EquipMagic = [magic0, magic0, magic0, magic0]
+        self.save.write_role_state(role)
+        self.status.forced_role_id = 0
+
+    def draw(self):
+        eng = Engine.get_instance()
+        eng.fill_color((0, 0, 0, 192), 0, 0, -1, -1)
+        self.status.draw()
+        x, y = 185 + 300, 675
+        for i, label in enumerate(self.ACTIONS):
+            bx = x + i * 90
+            if i == self.index:
+                eng.fill_color((90, 70, 20, 190), bx - 4, y - 4, 86, 34)
+            Font.get_instance().draw(label, 22, bx, y,
+                                     (255, 225, 150, 255) if i == self.index else (230, 230, 230, 255))
+        Font.get_instance().draw("←→ 選擇  Enter 確認  Esc 取消", 18, 40, 700,
+                                 (180, 220, 255, 255))
+
+    def deal_event(self, e):
+        if e.type != events.EVENT_KEY_DOWN:
+            return
+        if e.key in (events.K_LEFT, events.K_UP):
+            self.index = (self.index - 1) % len(self.ACTIONS)
+        elif e.key in (events.K_RIGHT, events.K_DOWN):
+            self.index = (self.index + 1) % len(self.ACTIONS)
+        elif e.key in (events.K_RETURN, events.K_SPACE):
+            if self.index == 0:
+                self.randomize_role()
+            elif self.index == 1:
+                self.exit_with_result(0)
+            else:
+                self.exit_with_result(-1)
         elif e.key == events.K_ESCAPE:
             self.exit_with_result(-1)
 
@@ -118,16 +199,67 @@ class TitleScene(RunNode):
         scene.slot = slot
         scene.run()
 
+    def _start_new_game(self):
+        from .save import Save
+
+        save = Save(GameUtil.PATH())
+        if not save.load(0):
+            return
+        role = save.role_state(0)
+        initial = role.Name if role is not None else ""
+        box = InputBox("請輸入你的名字", 30, initial)
+        box.run()
+        if box.result < 0:
+            return
+        name = box.text.strip()
+        if not name:
+            return
+        if role is not None:
+            role.Name = name
+            save.write_role_state(role)
+        random_role = RandomRoleScreen(save)
+        if random_role.run() != 0:
+            return
+        from .mainmap import MainMapScene
+
+        game = GameUtil.get_instance()
+        scene = MainMapScene()
+        scene.save = save
+        scene.slot = 0
+        scene.man_x = int(save.base.MainMapX)
+        scene.man_y = int(save.base.MainMapY)
+        scene.towards = 1
+        scene.pending_submap_id = int(game.get_int("constant", "begin_scene", 70))
+        scene.pending_submap_x = int(game.get_int("constant", "begin_sx", 19))
+        scene.pending_submap_y = int(game.get_int("constant", "begin_sy", 20))
+        scene.pending_begin_event = int(game.get_int("constant", "begin_event", -1))
+        scene.run()
+
     def deal_event(self, e):
         r = self.menu_.run()
         if r == 0:
-            box = InputBox("請輸入姓名：", 12, "")
-            if box.run() >= 0:
-                self.start_game(0)
+            self._start_new_game()
         elif r == 1:
             slot = SlotSelect().run()
             if slot >= 0:
-                self.start_game(slot)
+                save = None
+                from .save import Save
+
+                save = Save(GameUtil.PATH())
+                if save.load(slot):
+                    from .mainmap import MainMapScene
+
+                    scene = MainMapScene()
+                    scene.save = save
+                    scene.slot = slot
+                    scene.man_x = int(save.base.MainMapX)
+                    scene.man_y = int(save.base.MainMapY)
+                    scene.towards = int(save.base.FaceTowards)
+                    if int(save.base.InSubMap) >= 0:
+                        scene.pending_submap_id = int(save.base.InSubMap)
+                        scene.pending_submap_x = int(save.base.SubMapX)
+                        scene.pending_submap_y = int(save.base.SubMapY)
+                    scene.run()
         elif r == 2:
             self.set_exit(True)
             Engine.get_instance().stop = True

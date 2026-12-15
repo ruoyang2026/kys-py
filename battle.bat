@@ -6,11 +6,13 @@ set "GAME=%~1"
 if "%GAME%"=="" set "GAME=%~dp0assets\game"
 
 set "PY="
-call :try "C:\Users\ThinkPad\miniconda3\python.exe"
-call :try "python"
-call :try "py -3.13"
-call :try "py -3.11"
+call :try "py -3"
 call :try "py"
+call :try "python"
+call :try "%CONDA_PREFIX%\python.exe"
+call :try "%USERPROFILE%\miniconda3\python.exe"
+call :try "%USERPROFILE%\anaconda3\python.exe"
+call :try "C:\Users\ThinkPad\miniconda3\python.exe"
 if not defined PY (
     echo [battle] pygame not found. Install it with: python -m pip install pygame-ce
     pause

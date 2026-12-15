@@ -62,6 +62,7 @@ class SubScene(Scene):
         self.npc_anim_timer = 0.0
         self.force_man_pic = -1
         self.dark_scene = False
+        self.force_begin_event = -1
 
     def on_entrance(self):
         game = GameUtil.get_instance()
@@ -79,6 +80,10 @@ class SubScene(Scene):
         from .story import StoryManager
 
         StoryManager.instance().on_submap_enter(self)
+        if int(self.force_begin_event) >= 0:
+            StoryManager.instance().on_submap_event(
+                self, "event", int(self.force_begin_event), -1, -1, -1)
+            self.force_begin_event = -1
 
     def _event_at(self, x: int, y: int):
         if not (0 <= x < SUBMAP_COORD and 0 <= y < SUBMAP_COORD):
