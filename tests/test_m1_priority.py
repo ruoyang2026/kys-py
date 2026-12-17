@@ -384,7 +384,45 @@ def test_map_walk_bindings_include_wasd_and_arrows(monkeypatch):
     scene.last_pressed_ticks = 0.0
     scene.update_frame()
     assert scene.walking and scene.walk_to == (19, 19)
-    assert scene.find_path(20, 20) == [(20, 20)]
+    scene.walk_started = 0.0
+    assert scene.handle_frame_start()
+    assert (scene.man_x, scene.man_y) == (19, 19)
+    assert scene.find_path(20, 20)[-1] == (20, 20)
+    assert scene.is_cannot_pass_event(19, 20) is False
+    assert scene.is_can_pass_event1(19, 20) is False
+
+    scene.man_x, scene.man_y = 19, 20
+    scene.world_w, scene.world_h = 1280, 720
+    scene.walking = False
+    scene.path = []
+    scene.pending_face_cell = None
+
+    class FakeEngine:
+        ui_w = 1280
+        ui_h = 720
+
+        @staticmethod
+        def get_ticks():
+            return 100.0
+
+        @staticmethod
+        def window_to_ui_space(x, y, clamp=False):
+            return True, x, y
+
+    monkeypatch.setattr(Engine, "get_instance", classmethod(lambda cls: FakeEngine()))
+    scene._mouse_click(SimpleNamespace(x=658, y=369))
+    assert scene.path == [(20, 20)]
+
+    from kys.core import events
+    monkeypatch.setattr(pygame.key, "get_pressed", lambda: Pressed(None))
+    scene.walking = False
+    scene.path = []
+    scene.pending_face_cell = None
+    scene.man_x, scene.man_y = 19, 20
+    scene.last_pressed_ticks = 0.0
+    scene.deal_event(events.Event(events.EVENT_KEY_DOWN, key=events.K_RIGHT))
+    scene.update_frame()
+    assert scene.walking and scene.walk_to == (20, 20)
 
 
 def test_title_new_game_loads_slot0_and_enters_begin_subscene(monkeypatch):

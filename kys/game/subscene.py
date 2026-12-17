@@ -11,7 +11,7 @@ from ..core.textures import TextureManager
 from ..framework.scene import Scene
 from .mainmap import KEY_TO_DIR, TILE_H_0, TILE_W_0, TOWARDS_LEFT_DOWN, \
     TOWARDS_LEFT_UP, TOWARDS_RIGHT_DOWN, TOWARDS_RIGHT_UP, \
-    walk_direction_from_pressed
+    walk_direction_from_event_key, walk_direction_from_pressed
 from .npc import NpcInteraction, NpcRenderer, NpcStore
 
 SUBMAP_COORD = 64
@@ -66,9 +66,14 @@ class SubScene(Scene):
         self.force_begin_event = -1
         self.path: list[tuple[int, int]] = []
         self.pending_face_cell = None
+        self._wall_light_cache: dict[tuple, tuple] = {}
+        self._wall_dir_cache: dict[tuple, bool] = {}
+        self._pending_key_dir = None
+        self.lighting_enabled = False
 
     def on_entrance(self):
         game = GameUtil.get_instance()
+        self.lighting_enabled = game.get_int("game", "experimental_lighting", 0) != 0
         self.tile_scale = max(1, game.get_int("game", "tile_scale", 1))
         self.tile_w = TILE_W_0 * self.tile_scale
         self.tile_h = TILE_H_0 * self.tile_scale
@@ -123,7 +128,11 @@ class SubScene(Scene):
         if self.npcs.is_blocked_at(x, y):
             return True
         event = self._event_at(x, y)
-        return bool(event and (int(event.get("CannotWalk", 0) or 0) or self.is_building(x, y)))
+        return bool(event is not None and (int(event[0]) != 0 or self.is_building(x, y)))
+
+    def is_can_pass_event1(self, x: int, y: int) -> bool:
+        event = self._event_at(x, y)
+        return bool(event is not None and int(event[0]) == 0 and int(event[2]) > 0)
 
     def can_walk(self, x: int, y: int) -> bool:
         if self.is_out_line(x, y):
@@ -261,9 +270,10 @@ class SubScene(Scene):
     def update_frame(self):
         eng = Engine.get_instance()
         now = eng.get_ticks()
-        dt = min(100.0, now - self.last_ticks)
+        raw_dt = now - self.last_ticks
+        dt = min(100.0, raw_dt)
         self.last_ticks = now
-        self.fps = 1000.0 / dt if dt > 0 else 0.0
+        self.fps = 1000.0 / raw_dt if raw_dt > 0 else 0.0
         from .daynight import DayNightSystem
 
         DayNightSystem.get_instance().back_run()
@@ -273,7 +283,14 @@ class SubScene(Scene):
             self.npcs.update_animations()
         if self.walking:
             return
+        if not self.path and self.pending_face_cell is not None:
+            self._finish_mouse_target()
+            if self.exit_:
+                return
         direction = walk_direction_from_pressed(pygame.key.get_pressed())
+        if direction is None and self._pending_key_dir is not None:
+            direction = self._pending_key_dir
+        self._pending_key_dir = None
         if direction is not None:
             self.path = []
             self.pending_face_cell = None
@@ -297,8 +314,6 @@ class SubScene(Scene):
                     tw = TOWARDS_RIGHT_UP
                 if self._start_walk(dx, dy, tw):
                     self.path.pop(0)
-                    if not self.path:
-                        self._finish_mouse_target()
                 else:
                     self.path = []
                     self.pending_face_cell = None
@@ -402,10 +417,7 @@ class SubScene(Scene):
             target = (nx, ny)
             self.pending_face_cell = (tx, ty)
         self.path = self.find_path(target[0], target[1])
-        if not self.path and not self.can_walk(tx, ty) and \
-                abs(tx - self.man_x) + abs(ty - self.man_y) == 1:
-            self._finish_mouse_target()
-        elif not self.path:
+        if not self.path:
             self._finish_mouse_target()
 
     def _dispatch_npc_event(self, kind: str, event_id: int, npc,
@@ -519,16 +531,60 @@ class SubScene(Scene):
                            channel(ambient[2], 208), 255))
         return colors
 
+    def _draw_debug_text(self, eng):
+        if not self.debug:
+            return
+        sx = eng.ui_w / max(1, self.world_w)
+        sy = eng.ui_h / max(1, self.world_h)
+        Font.get_instance().draw(
+            f"SubMap {self.info.get('ID')} {self.info.get('Name')}  "
+            f"pos {self.man_x},{self.man_y}  FPS {self.fps:5.1f}",
+            max(8, int(round(18 * sx))),
+            int(round((self.world_w - 520) * sx)),
+            int(round((self.world_h - 26) * sy)),
+            (220, 220, 255, 255))
+
     def draw(self):
         eng = Engine.get_instance()
         from .daynight import DayNightSystem, apply_lantern_scene
+
+        cx = self.world_w // 2
+        cy = self.world_h // 2
+        tw, th = self.tile_w, self.tile_h
+        rate = self.tile_scale
+        lighting_on = bool(getattr(self, "lighting_enabled", False))
+        progress = self.walk_progress if self.walking else 0.0
+        visual_x = self.man_x + ((self.walk_to[0] - self.man_x) * progress
+                                 if self.walking else 0.0)
+        visual_y = self.man_y + ((self.walk_to[1] - self.man_y) * progress
+                                 if self.walking else 0.0)
+        man_height = self._building_height(self.man_x, self.man_y)
+        if self.walking:
+            man_height += (self._building_height(*self.walk_to) - man_height) * progress
+        if lighting_on:
+            lighting = DayNightSystem.get_instance().get_lighting()
+            ambient = tuple(lighting["ambient"])[:3]
+            lamp = (cx, cy - int(round(man_height * rate)) - th * 3)
+        else:
+            ambient = (255, 255, 255)
+            lamp = (cx, cy - th * 3)
+        cache_key = (self.submap_index, self.man_x, self.man_y, self.towards,
+                     self.step, self.force_man_pic, self.walking,
+                     self.walk_from, self.walk_to, round(self.walk_progress, 5),
+                     ambient, lamp, self.npcs.revision, self.tile_scale,
+                     self.world_w, self.world_h, lighting_on)
+        if cache_key == getattr(self, "_draw_cache_key", None):
+            if self.stretch_world:
+                eng.render_texture_to_main(self.world_name, eng.ui_w, eng.ui_h)
+            else:
+                eng.render_texture_to_main(self.world_name)
+            self._draw_debug_text(eng)
+            return
+        self._draw_cache_key = cache_key
         from .mainmap import is_wall_tile
 
         self.begin_world()
         eng.fill_color((0, 0, 0, 255), 0, 0, -1, -1)
-        cx = self.world_w // 2
-        cy = self.world_h // 2
-        tw, th = self.tile_w, self.tile_h
         vw = cx // tw // 2 + 6
         vs = cy // th + 4
         off_x, off_y = self._walk_offset()
@@ -541,21 +597,13 @@ class SubScene(Scene):
         earth = self.layers[0]
         building = self.layers[1]
         deco = self.layers[2]
-        rate = self.tile_scale
-        lighting = DayNightSystem.get_instance().get_lighting()
-        ambient = tuple(lighting["ambient"])[:3]
+        event_layer = self.layers[3]
+        height_layer = self.layers[5] if len(self.layers) > 5 else None
+        wall_light_cache = self._wall_light_cache
+        wall_dir_cache = self._wall_dir_cache
         white_color = (255, 255, 255, 255)
         light_colors = [white_color] * 4
         brightness = [0.5, 0.0, 0.0, 0.0]
-        progress = self.walk_progress if self.walking else 0.0
-        visual_x = self.man_x + ((self.walk_to[0] - self.man_x) * progress
-                                 if self.walking else 0.0)
-        visual_y = self.man_y + ((self.walk_to[1] - self.man_y) * progress
-                                 if self.walking else 0.0)
-        man_height = self._building_height(self.man_x, self.man_y)
-        if self.walking:
-            man_height += (self._building_height(*self.walk_to) - man_height) * progress
-        lamp = (cx, cy - int(round(man_height * rate)) - th * 3)
 
         def add_upper(sortkey, ent, px, py, colors, bri):
             if not ent or ent[0] is None:
@@ -577,7 +625,7 @@ class SubScene(Scene):
                         or py > self.world_h + th * 6:
                     continue
                 idx = ix + iy * SUBMAP_COORD
-                h = self._building_height(ix, iy) * rate
+                h = (int(height_layer[idx]) if height_layer is not None else 0) * rate
                 tile_depth = (ix + iy) * 1024 + ix
                 v = int(earth[idx]) // 2
                 if v > 0:
@@ -590,24 +638,37 @@ class SubScene(Scene):
                     if ent and ent[0] is not None:
                         bcolors = light_colors
                         bbri = brightness
-                        if is_wall_tile(v):
-                            bx = int(self._wall_at(ix - 1, iy)) + int(self._wall_at(ix + 1, iy))
-                            by = int(self._wall_at(ix, iy - 1)) + int(self._wall_at(ix, iy + 1))
-                            x_direction = bx >= by
-                            if bx == by:
-                                x_direction = not ((1410 <= v <= 1436) or (1816 <= v <= 1849))
-                            bcolors = self.wall_lantern_colors(
-                                ent[0], ent[1], ent[2], ix, iy, (px, py - h),
-                                lamp, x_direction, ambient, visual_x, visual_y)
+                        if lighting_on and is_wall_tile(v):
+                            dkey = (self.submap_index, ix, iy, v)
+                            x_direction = wall_dir_cache.get(dkey)
+                            if x_direction is None:
+                                bx = int(self._wall_at(ix - 1, iy)) + int(self._wall_at(ix + 1, iy))
+                                by = int(self._wall_at(ix, iy - 1)) + int(self._wall_at(ix, iy + 1))
+                                x_direction = bx >= by
+                                if bx == by:
+                                    x_direction = not ((1410 <= v <= 1436) or (1816 <= v <= 1849))
+                                wall_dir_cache[dkey] = x_direction
+                            wkey = (ix, iy, v, x_direction, ambient, lamp,
+                                    px, py - h, visual_x, visual_y, ent[1], ent[2])
+                            bcolors = wall_light_cache.get(wkey)
+                            if bcolors is None:
+                                bcolors = self.wall_lantern_colors(
+                                    ent[0], ent[1], ent[2], ix, iy, (px, py - h),
+                                    lamp, x_direction, ambient, visual_x, visual_y)
+                                if len(wall_light_cache) > 2048:
+                                    wall_light_cache.clear()
+                                wall_light_cache[wkey] = bcolors
                             bbri = []
                         add_upper((tile_depth, 0, ix), ent, px, py - h, bcolors, bbri)
-                npc = self.npc_renderer.visible_at(ix, iy)
-                if npc is not None:
-                    target_info = self.npc_renderer.texture_for(npc)
-                    if target_info is not None:
-                        ent = self._tex_group(target_info[0], target_info[1])
-                        add_upper((tile_depth, 2, ix), ent, px, py - h,
-                                  light_colors, brightness)
+                slot = int(event_layer[idx])
+                if 0 <= slot < 200:
+                    npc = self.npc_renderer.visible_at(ix, iy)
+                    if npc is not None:
+                        target_info = self.npc_renderer.texture_for(npc)
+                        if target_info is not None:
+                            ent = self._tex_group(target_info[0], target_info[1])
+                            add_upper((tile_depth, 2, ix), ent, px, py - h,
+                                      light_colors, brightness)
                 v = int(deco[idx]) // 2
                 if v > 0:
                     dh = int(self.layers[5][idx])
@@ -631,16 +692,16 @@ class SubScene(Scene):
             add_upper((man_depth, 1, 0), man, cx, cy - int(round(man_height * rate)),
                       light_colors, brightness)
         upper.sort(key=lambda item: item[0])
-        for _, surf, dx, dy, w, h, colors, bri in upper:
-            eng.render_texture_light(surf, None, (dx, dy, w, h), colors, bri)
-        apply_lantern_scene(target, ambient, lamp, self.tile_w * 8, self.tile_w)
+        if lighting_on:
+            for _, surf, dx, dy, w, h, colors, bri in upper:
+                eng.render_texture_light(surf, None, (dx, dy, w, h), colors, bri)
+            apply_lantern_scene(target, ambient, lamp, self.tile_w * 8, self.tile_w)
+        else:
+            for _, surf, dx, dy, _w, _h, _colors, _bri in upper:
+                target.blit(surf, (dx, dy))
+                eng.render_times += 1
         self.end_world()
-
-        if self.debug:
-            Font.get_instance().draw(
-                f"SubMap {self.info.get('ID')} {self.info.get('Name')}  "
-                f"pos {self.man_x},{self.man_y}  FPS {self.fps:5.1f}",
-                18, self.world_w - 520, self.world_h - 26, (220, 220, 255, 255))
+        self._draw_debug_text(eng)
 
     def open_shop(self, shop_id: int = 0):
         if self.save is None:
@@ -690,6 +751,10 @@ class SubScene(Scene):
                 or (e.type == events.EVENT_MOUSE_BUTTON_UP
                     and e.button == events.BUTTON_RIGHT)):
             self.open_ui()
+        if e.type == events.EVENT_KEY_DOWN:
+            d = walk_direction_from_event_key(e.key)
+            if d is not None:
+                self._pending_key_dir = d
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F1:
             self.debug = not self.debug
         if (e.type == events.EVENT_KEY_DOWN

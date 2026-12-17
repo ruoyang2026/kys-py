@@ -54,6 +54,23 @@ def walk_direction_from_pressed(pressed):
     return None
 
 
+_EVENT_WALK_DIRS = {
+    events.K_LEFT: (-1, 0, TOWARDS_LEFT_UP),
+    events.K_DOWN: (0, 1, TOWARDS_LEFT_DOWN),
+    events.K_RIGHT: (1, 0, TOWARDS_RIGHT_DOWN),
+    events.K_UP: (0, -1, TOWARDS_RIGHT_UP),
+    97: (-1, 0, TOWARDS_LEFT_UP),
+    115: (0, 1, TOWARDS_LEFT_DOWN),
+    100: (1, 0, TOWARDS_RIGHT_DOWN),
+    119: (0, -1, TOWARDS_RIGHT_UP),
+}
+
+
+def walk_direction_from_event_key(key):
+    """Map GameEventQueue key codes (arrows + WASD) to a walk direction."""
+    return _EVENT_WALK_DIRS.get(int(key))
+
+
 def is_wall_tile(v: int) -> bool:
     return (701 <= v <= 1139) or (1410 <= v <= 1436) or (1505 <= v <= 1621) \
         or (1816 <= v <= 1849) or (2116 <= v <= 2144) or (2184 <= v <= 2285)
@@ -123,9 +140,12 @@ class MainMapScene(Scene):
         self.pending_submap_x = 0
         self.pending_submap_y = 0
         self.pending_begin_event = -1
+        self._pending_key_dir = None
+        self.lighting_enabled = False
 
     def on_entrance(self):
         game = GameUtil.get_instance()
+        self.lighting_enabled = game.get_int("game", "experimental_lighting", 0) != 0
         path = GameUtil.PATH() + "resource/"
         self.tile_scale = self.force_tile_scale or max(1, game.get_int("game", "tile_scale", 1))
         self.tile_w = TILE_W_0 * self.tile_scale
@@ -271,7 +291,11 @@ class MainMapScene(Scene):
                 -int(round((dx + dy) * self.tile_h * p)))
 
     def _held_dir(self):
-        return walk_direction_from_pressed(pygame.key.get_pressed())
+        direction = walk_direction_from_pressed(pygame.key.get_pressed())
+        if direction is None and self._pending_key_dir is not None:
+            direction = self._pending_key_dir
+        self._pending_key_dir = None
+        return direction
 
     def find_path(self, tx: int, ty: int) -> list[tuple[int, int]]:
         if not self.can_walk(tx, ty):
@@ -435,10 +459,11 @@ class MainMapScene(Scene):
             self._consume_pending_submap()
         eng = Engine.get_instance()
         now = eng.get_ticks()
-        dt = min(100.0, now - self.last_ticks)
+        raw_dt = now - self.last_ticks
+        dt = min(100.0, raw_dt)
         # C++ starts the next step only after walking or key_walk_delay (20ms).
         self.last_ticks = now
-        self.fps = 1000.0 / dt if dt > 0 else 0.0
+        self.fps = 1000.0 / raw_dt if raw_dt > 0 else 0.0
         from .daynight import DayNightSystem
 
         dn = DayNightSystem.get_instance()
@@ -574,12 +599,17 @@ class MainMapScene(Scene):
         buildings.sort(key=lambda b: b[0])
         white4 = [(255, 255, 255, 255)] * 4
         map_brightness = [1.0, 0.0, 0.0, 0.0]
+        lighting_on = bool(getattr(self, "lighting_enabled", False))
         for _, ent, px, py in buildings:
             surf = ent[0]
-            eng.render_texture_light(surf, None,
-                                     (int(px - ent[1]), int(py - ent[2]),
-                                      surf.get_width(), surf.get_height()),
-                                     white4, map_brightness)
+            if lighting_on:
+                eng.render_texture_light(surf, None,
+                                         (int(px - ent[1]), int(py - ent[2]),
+                                          surf.get_width(), surf.get_height()),
+                                         white4, map_brightness)
+            else:
+                target.blit(surf, (int(px - ent[1]), int(py - ent[2])))
+                eng.render_times += 1
 
         if self.is_water(self.man_x, self.man_y):
             man_pic = (self.ship_pic_0 + self.towards * self.ship_pic_count
@@ -594,15 +624,20 @@ class MainMapScene(Scene):
         man = self._tex(man_pic)
         if man and man[0] is not None:
             surf = man[0]
-            eng.render_texture_light(surf, None,
-                                     (int(cx - man[1]), int(cy - man[2]),
-                                      surf.get_width(), surf.get_height()),
-                                     white4, map_brightness)
-        from .daynight import DayNightSystem, apply_lantern_scene
+            if lighting_on:
+                eng.render_texture_light(surf, None,
+                                         (int(cx - man[1]), int(cy - man[2]),
+                                          surf.get_width(), surf.get_height()),
+                                         white4, map_brightness)
+            else:
+                target.blit(surf, (int(cx - man[1]), int(cy - man[2])))
+                eng.render_times += 1
+        if lighting_on:
+            from .daynight import DayNightSystem, apply_lantern_scene
 
-        lighting = DayNightSystem.get_instance().get_lighting()
-        apply_lantern_scene(target, lighting["ambient"],
-                            (cx, cy - th * 3), self.tile_w * 8, self.tile_w)
+            lighting = DayNightSystem.get_instance().get_lighting()
+            apply_lantern_scene(target, lighting["ambient"],
+                                (cx, cy - th * 3), self.tile_w * 8, self.tile_w)
         if self.clouds is not None:
             self.clouds.draw(target, self.man_x, self.man_y, tw, th, cx, cy,
                              TextureManager.get_instance())
@@ -657,8 +692,13 @@ class MainMapScene(Scene):
         self.save.save_all(slot)
         if set_slot:
             self.slot = slot
+            self.save.slot = slot
 
     def deal_event(self, e):
+        if e.type == events.EVENT_KEY_DOWN:
+            d = walk_direction_from_event_key(e.key)
+            if d is not None:
+                self._pending_key_dir = d
         if e.type == events.EVENT_KEY_DOWN and e.key == pygame.K_F12:
             self.set_exit(True)
             Engine.get_instance().stop = True

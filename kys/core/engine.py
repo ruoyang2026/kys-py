@@ -154,7 +154,7 @@ class Engine:
             w = t.surf.get_width()
         if h < 0:
             h = t.surf.get_height()
-        self.render_texture(t, 0, 0, w, h)
+        self.render_texture(t, 0, 0, w, h, cache=False)
         self.set_render_main_texture()
 
     def get_texture(self, name: str):
@@ -239,8 +239,11 @@ class Engine:
 
     _texture_cache: dict[tuple, pygame.Surface] = {}
 
+    _dynamic_cache: dict[tuple, pygame.Surface] = {}
+
     def prepared_surface(self, surf, color=(255, 255, 255), alpha: int = 255,
-                         w: int = -1, h: int = -1, angle: float = 0) -> pygame.Surface:
+                         w: int = -1, h: int = -1, angle: float = 0,
+                         cache: bool = True) -> pygame.Surface:
         if isinstance(surf, Tex):
             surf = surf.surf
         if w is None or w < 0:
@@ -249,6 +252,35 @@ class Engine:
             h = surf.get_height()
         w = max(1, int(w))
         h = max(1, int(h))
+        if not cache:
+            if color == (255, 255, 255) and alpha == 255 and not angle:
+                if surf.get_size() == (w, h):
+                    return surf
+                key = (id(surf), w, h)
+                out = self._dynamic_cache.get(key)
+                if out is None:
+                    flags = pygame.SRCALPHA if surf.get_flags() & pygame.SRCALPHA else 0
+                    out = pygame.Surface((w, h), flags).convert()
+                    if len(self._dynamic_cache) > 64:
+                        self._dynamic_cache.clear()
+                    self._dynamic_cache[key] = out
+                try:
+                    pygame.transform.smoothscale(surf, (w, h), out)
+                except TypeError:
+                    out = pygame.transform.smoothscale(surf, (w, h))
+                return out
+            out = surf
+            if color != (255, 255, 255) or alpha != 255:
+                out = out.copy()
+                if color != (255, 255, 255):
+                    out.fill((color[0], color[1], color[2], 255), special_flags=pygame.BLEND_RGB_MULT)
+                if alpha != 255:
+                    out.set_alpha(alpha)
+            if out.get_size() != (w, h):
+                out = pygame.transform.smoothscale(out, (w, h))
+            if angle:
+                out = pygame.transform.rotate(out, -angle)
+            return out
         key = (id(surf), color[0] & 0xF8, color[1] & 0xF8, color[2] & 0xF8,
                alpha & 0xF8, w, h, int(angle))
         out = self._texture_cache.get(key)
@@ -269,7 +301,8 @@ class Engine:
                 self._texture_cache.clear()
         return out
 
-    def render_texture(self, t, x=None, y=None, w=None, h=None, angle: float = 0, in_present: int = 0):
+    def render_texture(self, t, x=None, y=None, w=None, h=None, angle: float = 0,
+                       in_present: int = 0, cache: bool = True):
         if t is None:
             return
         if isinstance(t, Tex):
@@ -291,7 +324,7 @@ class Engine:
             if h is None or h < 0:
                 h = sh
             dst = pygame.Rect(int(x), int(y), max(1, int(w)), max(1, int(h)))
-        out = self.prepared_surface(surf, color, alpha, dst.w, dst.h, angle)
+        out = self.prepared_surface(surf, color, alpha, dst.w, dst.h, angle, cache)
         if angle:
             dst = out.get_rect(center=dst.center)
         flags = pygame.BLEND_RGB_ADD if (isinstance(t, Tex) and t.blend == 3) else 0
@@ -342,8 +375,9 @@ class Engine:
                       alpha_scale: float):
         import numpy as np
 
-        key = (id(surf), int(w), int(h), tuple(tuple(int(round(v)) for v in c[:4]) for c in colors[:4]),
-               tuple(round(float(x), 4) for x in (brightness_v or [])[:4]),
+        ckey = tuple(tuple(c) for c in colors[:4])
+        bkey = tuple(brightness_v[:4]) if brightness_v else ()
+        key = (id(surf), int(w), int(h), ckey, bkey,
                bool(self.texture_top_left_highlight), round(alpha_scale, 4))
         cached = self._light_cache.get(key)
         if cached is not None:
@@ -390,7 +424,7 @@ class Engine:
                 add_rgb = rgb * k[..., None] * (alpha[..., None] / 255.0) * float(alpha_scale)
                 add_layers.append(self._surface_from_rgb(add_rgb, None))
         out = (base_surf, add_layers)
-        if len(self._light_cache) > 512:
+        if len(self._light_cache) > 2048:
             self._light_cache.clear()
         self._light_cache[key] = out
         return out
@@ -418,6 +452,34 @@ class Engine:
             rx, ry, rw, rh = rect0
             source = surf.subsurface(pygame.Rect(int(rx), int(ry),
                                                  max(1, int(rw)), max(1, int(rh)))).copy()
+        if not brightness_v and len(colors) >= 4 and alpha_scale >= 0.999:
+            normalized = []
+            opaque = True
+            for c in colors[:4]:
+                alpha = int(c[3]) if len(c) > 3 else 255
+                if alpha != 255:
+                    opaque = False
+                    break
+                normalized.append((int(c[0]), int(c[1]), int(c[2])))
+            if opaque:
+                work = source.copy() if source.get_size() == (w, h) \
+                    else pygame.transform.smoothscale(source, (w, h))
+                tree = pygame.Surface((2, 2))
+                tree.set_at((0, 0), normalized[0])
+                tree.set_at((1, 0), normalized[1])
+                tree.set_at((1, 1), normalized[2])
+                tree.set_at((0, 1), normalized[3])
+                mask = tree if (w, h) == (2, 2) else pygame.transform.smoothscale(tree, (w, h))
+                work.blit(mask, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+                target = self.target if self.target is not None else self.window
+                if angle:
+                    work = pygame.transform.rotate(work, -angle)
+                    dest = work.get_rect(center=(int(x) + w // 2, int(y) + h // 2))
+                    target.blit(work, dest)
+                else:
+                    target.blit(work, (int(x), int(y)))
+                self.render_times += 1
+                return
         base, adds = self._light_layers(source, colors, brightness_v, w, h, alpha_scale)
         target = self.target if self.target is not None else self.window
         if angle:

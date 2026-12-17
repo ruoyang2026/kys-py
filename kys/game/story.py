@@ -44,6 +44,9 @@ class StoryManager:
             return
         self.save.story = {"flags": self.flags, "done": sorted(self.done)}
         slot = self.save.slot if self.save.slot >= 0 else 0
+        if slot <= 0:
+            # Slot 0 is the new-game template; never overwrite it with story progress.
+            return
         saver = getattr(self.save, "save_all", None)
         if callable(saver):
             saver(slot, story=self.save.story)

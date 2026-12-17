@@ -158,9 +158,12 @@ def _lround(value: float) -> int:
     return int(math.floor(float(value) + 0.5))
 
 
+_lantern_scene_cache: dict[tuple, pygame.Surface] = {}
+
+
 def apply_lantern_scene(target: pygame.Surface, ambient, lamp_pos,
                         radius: int, spacing: int) -> None:
-    """Port of Scene::renderLanternScene mesh sampling (per-pixel multiply)."""
+    """Port of Scene::renderLanternScene with cached smooth lighting mask."""
     ambient = tuple(int(v) for v in ambient[:3])
     if ambient == (255, 255, 255):
         return
@@ -171,53 +174,33 @@ def apply_lantern_scene(target: pygame.Surface, ambient, lamp_pos,
         return
     w, h = target.get_size()
     spacing = max(1, int(spacing))
-    cols = (w + spacing - 1) // spacing
-    rows = (h + spacing - 1) // spacing
-    lx, ly = float(lamp_pos[0]), float(lamp_pos[1])
-    radius = max(1.0, float(radius))
-    warm = (255, 239, 208)
-    vx = np.array([min(x * spacing, w) for x in range(cols + 1)], dtype=np.float32)
-    vy = np.array([min(y * spacing, h) for y in range(rows + 1)], dtype=np.float32)
-    dx = vx[None, :] - lx
-    dy = vy[:, None] - ly
-    dist = np.sqrt(dx * dx + dy * dy)
-    t = np.clip(1.0 - dist / radius, 0.0, 1.0)
-    light = t * t * (3.0 - 2.0 * t)
-    grid = np.empty((rows + 1, cols + 1, 3), dtype=np.float32)
-    for c in range(3):
-        base = float(ambient[c])
-        grid[..., c] = np.floor(base + (max(base, float(warm[c])) - base) * light + 0.5)
-    grid = np.clip(grid, 0.0, 255.0)
-
-    px = np.broadcast_to(np.arange(w, dtype=np.float32)[None, :], (h, w))
-    py = np.broadcast_to(np.arange(h, dtype=np.float32)[:, None], (h, w))
-    gx = np.clip((px // spacing).astype(np.int32), 0, max(0, cols - 1))
-    gy = np.clip((py // spacing).astype(np.int32), 0, max(0, rows - 1))
-    x0 = np.minimum(gx * spacing, w).astype(np.float32)
-    x1 = np.minimum((gx + 1) * spacing, w).astype(np.float32)
-    y0 = np.minimum(gy * spacing, h).astype(np.float32)
-    y1 = np.minimum((gy + 1) * spacing, h).astype(np.float32)
-    u = np.where(x1 > x0, (px - x0) / np.maximum(1.0, x1 - x0), 0.0)
-    v = np.where(y1 > y0, (py - y0) / np.maximum(1.0, y1 - y0), 0.0)
-    top = u >= v
-    wtl = np.where(top, 1.0 - u, 1.0 - v)
-    wtr = np.where(top, u - v, 0.0)
-    wbr = np.where(top, v, u)
-    wbl = np.where(top, 0.0, v - u)
-    c00 = grid[gy, gx]
-    c01 = grid[gy, gx + 1]
-    c11 = grid[gy + 1, gx + 1]
-    c10 = grid[gy + 1, gx]
-    color = (wtl[..., None] * c00 + wtr[..., None] * c01
-             + wbr[..., None] * c11 + wbl[..., None] * c10)
-    try:
-        pixels = pygame.surfarray.pixels3d(target)
-        rgb = np.asarray(pixels, dtype=np.float32)
-        rgb *= color.transpose(1, 0, 2) / 255.0
-        pixels[:, :, :] = np.clip(rgb, 0, 255).astype(np.uint8)
-        del pixels
-    except Exception:
-        pass
+    lx, ly = int(lamp_pos[0]), int(lamp_pos[1])
+    radius = max(1, int(radius))
+    key = (w, h, ambient, lx, ly, radius, spacing)
+    mask = _lantern_scene_cache.get(key)
+    if mask is None:
+        cols = (w + spacing - 1) // spacing
+        rows = (h + spacing - 1) // spacing
+        warm = (255, 239, 208)
+        vx = np.minimum(np.arange(cols + 1, dtype=np.float32) * spacing, w)
+        vy = np.minimum(np.arange(rows + 1, dtype=np.float32) * spacing, h)
+        dx = vx[:, None] - float(lx)
+        dy = vy[None, :] - float(ly)
+        dist = np.sqrt(dx * dx + dy * dy)
+        t = np.clip(1.0 - dist / float(radius), 0.0, 1.0)
+        light = t * t * (3.0 - 2.0 * t)
+        grid = np.empty((cols + 1, rows + 1, 3), dtype=np.uint8)
+        for c in range(3):
+            base = float(ambient[c])
+            delta = max(base, float(warm[c])) - base
+            grid[:, :, c] = np.clip(
+                np.floor(base + delta * light + 0.5), 0, 255).astype(np.uint8)
+        small = pygame.surfarray.make_surface(grid)
+        mask = pygame.transform.smoothscale(small, (w, h))
+        if len(_lantern_scene_cache) > 64:
+            _lantern_scene_cache.clear()
+        _lantern_scene_cache[key] = mask
+    target.blit(mask, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
 
 
 class Cloud:

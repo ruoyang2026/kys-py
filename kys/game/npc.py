@@ -94,6 +94,7 @@ class NpcStore:
             self.map_id = int(map_id)
             self.layers = layers
             self.events = events
+        self.revision = 0
 
     @classmethod
     def from_arrays(cls, map_id: int, layers, events) -> "NpcStore":
@@ -149,6 +150,7 @@ class NpcStore:
         base = slot * SUBMAP_EVENT_SIZE
         if self.events is not None and base + field < len(self.events):
             self.events[base + field] = int(value)
+            self.revision += 1
 
     def _write_fields(self, slot: int, fields: list[int]) -> None:
         base = slot * SUBMAP_EVENT_SIZE
@@ -157,11 +159,13 @@ class NpcStore:
         for i in range(min(SUBMAP_EVENT_SIZE, len(fields))):
             if base + i < len(self.events):
                 self.events[base + i] = int(fields[i])
+        self.revision += 1
 
     def _set_layer_cell(self, x: int, y: int, slot: int) -> None:
         layer = self._layer()
         if layer is not None and self._in_map(x, y):
             layer[x + y * SUBMAP_COORD] = int(slot)
+            self.revision += 1
 
     def _clear_slot_cells(self, slot: int) -> None:
         layer = self._layer()
@@ -170,6 +174,7 @@ class NpcStore:
         for i in range(min(len(layer), SUBMAP_COORD * SUBMAP_COORD)):
             if int(layer[i]) == slot:
                 layer[i] = -1
+                self.revision += 1
 
     def instance(self, slot: int, cell: tuple[int, int] | None = None) -> NpcInstance:
         fields = self._read_fields(slot)

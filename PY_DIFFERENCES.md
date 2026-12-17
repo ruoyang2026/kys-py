@@ -21,7 +21,8 @@
 |---|---|---|---|---|
 | 帧时钟/节拍 | `RunNode::present` 约 16.666ms 刷新，`Engine::delay` 让出帧 | `Engine`/`pygame` 事件循环与 `clock` 驱动；逻辑帧序号、调用顺序必须一致 | 否；只改变墙钟耗时 | trace 帧序号、动画帧数、输入脚本回放 |
 | 渲染后端 | SDL Renderer / `SDL_RenderGeometry` | pygame Surface + `blit`，`Engine.render_texture_light` 用 numpy 做顶点色三角插值 | 否；像素抗锯齿/缩放可能有阈值差 | draw-call trace + golden PNG 阈值 |
-| 光照实现 | `Scene::wallLanternColors` / `renderLanternScene` | 同公式四角方向光；`apply_lantern_scene` 网格顶点三角插值乘法 | 否；公式一致 | 合成光照单测 + 截图 diff |
+| 光照实现 | `Scene::wallLanternColors` / `renderLanternScene` | 同样的角点公式；`apply_lantern_scene` 改为缓存顶点光照遮罩 + `smoothscale` 双线性采样 + `BLEND_RGB_MULT` | 性能优化；公式一致，插值走双线性而非逐像素三角重心 | 合成光照图 + 截图 diff |
+| 昼夜/局部灯光（实验） | C++ master `新增实验功能.md`：时间系统、主角局部灯光、子场景墙面受光 | Python 默认关闭（`game.experimental_lighting` 缺省 0）：跳过 `apply_lantern_scene`、墙砖逐顶点受光与逐精灵光照；设为 1 可恢复 | 否；纯画面表现，不影响行走/碰撞/事件/存档 | 开关对比截图 + 性能测试 |
 | 输入事件 | SDL 事件与 `Engine` 按键映射 | pygame 事件，`events.map_key`/`keyconfig.to_event_key` 归一化 | 否；按键语义一致 | 输入脚本回放 |
 | 音频后端 | SDL_mixer / MIDI/fluidsynth | `pygame.mixer`；资源 ID/调用顺序/音量/循环语义必须一致 | 否；采样波形不强行要求一致 | host/audio call trace |
 | 资源位置 | 原版 `game/` 外部目录 | 资源已 vendoring 到 `assets/game/`，Cifa 在 `data/script/event-cifa/`，优先读仓库 | 否 | 无外部目录启动测试 |
